@@ -1,13 +1,15 @@
 // Offline-first service worker. Bump VERSION whenever any cached file changes.
 // Other apps on this origin delete every cache but their own when they update,
 // so a page load re-adds anything of ours that went missing.
+importScripts('./version.js');
 const PREFIX = 'lpz-';
-const VERSION = PREFIX + 'v1.0.1';
+const VERSION = PREFIX + 'v' + self.APP_VERSION;
 const RUNTIME = PREFIX + 'runtime-v1'; // MediaPipe runtime + model, web font
 const ASSETS = [
   './',
   './index.html',
   './manifest.json',
+  './version.js',
   './css/app.css',
   './js/app.js',
   './js/recon.js',

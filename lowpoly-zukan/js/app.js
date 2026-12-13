@@ -1126,12 +1126,18 @@ $('#btnAdjust').addEventListener('click', async () => {
 
 for (const r of document.querySelectorAll('input[type="range"]')) rangeFill(r);
 buildRing();
+$('#appVersion').textContent = `ver ${window.APP_VERSION || '?'}`;
 await MeshoptSimplifier.ready;
 await loadItems();
 show('home');
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-  navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('service worker', e));
+  // when a new version takes over, show it right away
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController && state.screen === 'home') location.reload();
+  });
+  navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch((e) => console.warn('service worker', e));
 }
 
 // test hooks (harmless in production)
