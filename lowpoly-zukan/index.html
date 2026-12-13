@@ -60,6 +60,8 @@
         <p class="note">写真も3Dも、このiPhoneの中だけで処理・保存します。</p>
       </div>
       <ul id="grid" class="grid" aria-label="採集した物"></ul>
+      <label class="btn btn-outline btn-md wide debug-only dbg-btn" for="pickDebug" role="button" tabindex="0" hidden>調整用データを読み込む（デバッグ）</label>
+      <input id="pickDebug" type="file" accept="application/json,.json" hidden>
       <button id="appVersion" class="app-version" type="button" aria-label="バージョン（5回タップでデバッグモード切り替え）"></button>
     </main>
     <div class="actionbar">
@@ -172,6 +174,14 @@
         <details class="adjust" id="adjust">
           <summary>形と模様を調整する</summary>
           <div class="field">
+            <div class="field-head"><span id="shapeLabel">形のタイプ</span></div>
+            <div class="segmented" role="radiogroup" aria-labelledby="shapeLabel" id="ctlShape">
+              <button type="button" role="radio" aria-checked="true" data-v="box">かっちり</button>
+              <button type="button" role="radio" aria-checked="false" data-v="round">まるみ</button>
+            </div>
+            <p class="hint">かっちり：箱・機械・缶など（上と横を平らに）。まるみ：果物・置物など。</p>
+          </div>
+          <div class="field">
             <div class="field-head"><label for="ctlFaces">ポリゴン数</label><output id="ctlFacesOut" for="ctlFaces">300</output></div>
             <input id="ctlFaces" type="range" min="60" max="1200" step="20" value="300">
           </div>
@@ -205,6 +215,7 @@
               </div>
             </div>
           </div>
+          <label class="check"><input id="ctlBright" type="checkbox" checked><span>明るさを自動で補正</span></label>
           <label class="check"><input id="ctlPixel" type="checkbox"><span>模様をドットで表示</span></label>
           <button id="btnRecut" class="btn btn-text btn-md" type="button"><svg class="ico" aria-hidden="true"><use href="#i-scissors"/></svg>切り抜きを直す</button>
         </details>
