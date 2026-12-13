@@ -53,6 +53,31 @@ function busy(text) {
   else $('#busy').hidden = true;
 }
 
+/** Pixel dialog instead of the browser's confirm / prompt. With `input` it asks for text. */
+function ask(text, { yes = 'はい', no = 'いいえ', danger = false, input = null } = {}) {
+  return new Promise((resolve) => {
+    const box = $('#ask'), form = $('#askForm'), inp = $('#askInput'), y = $('#askYes'), n = $('#askNo');
+    $('#askText').textContent = text;
+    y.textContent = yes;
+    n.textContent = no;
+    y.classList.toggle('btn-danger', danger);
+    y.classList.toggle('btn-primary', !danger);
+    inp.hidden = input == null;
+    if (input != null) inp.value = input;
+    $('#toast').classList.remove('show');
+    box.hidden = false;
+    const done = (v) => {
+      box.hidden = true;
+      form.onsubmit = null;
+      n.onclick = null;
+      resolve(v);
+    };
+    form.onsubmit = (e) => { e.preventDefault(); done(input == null ? true : inp.value); };
+    n.onclick = () => done(input == null ? false : null);
+    setTimeout(() => (input != null ? inp.focus() : y.focus()), 30);
+  });
+}
+
 function setRadio(group, value) {
   for (const b of group.querySelectorAll('[role="radio"]')) {
     b.setAttribute('aria-checked', String((b.dataset.v ?? b.dataset.mode) === String(value)));
@@ -132,10 +157,10 @@ function newSession(kind) {
   };
 }
 
-function makeShot(photo, ori) {
+function makeShot(photo, ori, fr = photo.focalRatio || null) {
   const k = Math.min(1, SEG_SIDE / Math.max(photo.width, photo.height));
   return {
-    id: uid(), photo, ori,
+    id: uid(), photo, ori, fr,
     basis: ori ? R.basisFromOrientation(ori.alpha, ori.beta, ori.gamma, ori.screen) : null,
     rel: null,
     fw: Math.max(16, Math.round(photo.width * k)),
@@ -144,6 +169,11 @@ function makeShot(photo, ori) {
     mask: null, maskVer: 0, use: true, status: 'wait',
     tex: new Map(), ov: null, ovVer: -1, frameData: null, tile: null,
   };
+}
+
+/** Focal length in pixels of the shot's working frame. */
+function focalOf(s) {
+  return s.fr ? s.fr * Math.max(s.fw, s.fh) : R.focalFor(s.fw, s.fh);
 }
 
 function frameData(shot) {
@@ -166,8 +196,8 @@ function overlayOf(shot) {
     const x = i % W, y = (i / W) | 0;
     if (!m[i]) { d[4 * i + 3] = 130; continue; }
     const edge = x === 0 || y === 0 || x === W - 1 || y === H - 1 || !m[i - 1] || !m[i + 1] || !m[i - W] || !m[i + W];
-    d[4 * i] = edge ? 255 : 0; d[4 * i + 1] = edge ? 212 : 49; d[4 * i + 2] = edge ? 61 : 216;
-    d[4 * i + 3] = edge ? 255 : 80;
+    d[4 * i] = edge ? 255 : 65; d[4 * i + 1] = edge ? 205 : 166; d[4 * i + 2] = edge ? 117 : 246;
+    d[4 * i + 3] = edge ? 255 : 105;
   }
   ctx.putImageData(img, 0, 0);
   shot.ov = c; shot.ovVer = shot.maskVer;
@@ -200,15 +230,24 @@ function renderHome() {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'tile';
-    b.style.background = it.bg;
     b.setAttribute('aria-label', `${titleOf(it)}を見る`);
+    const pic = document.createElement('span');
+    pic.className = 'pic';
+    pic.style.background = it.bg;
     const img = document.createElement('img');
     img.alt = '';
     img.src = urlOf(it.thumb);
+    pic.append(img);
     const no = document.createElement('span');
     no.className = 'tile-no';
-    no.textContent = titleOf(it);
-    b.append(img, no);
+    no.textContent = `No.${pad(it.no)}`;
+    b.append(pic, no);
+    if (it.name) {
+      const nm = document.createElement('span');
+      nm.className = 'tile-name';
+      nm.textContent = it.name;
+      b.append(nm);
+    }
     b.addEventListener('click', () => openSaved(i));
     li.append(b);
     grid.append(li);
@@ -249,20 +288,23 @@ const slotOf = (rel) => ((Math.round(rel / (360 / SLOTS)) % SLOTS) + SLOTS) % SL
 const isSteepShot = (s) => !!s.basis && R.pitchOf(s.basis) < -STEEP;
 
 function buildRing() {
-  const NS = 'http://www.w3.org/2000/svg', svg = $('#ring'), R0 = 56;
+  const NS = 'http://www.w3.org/2000/svg', svg = $('#ring'), R0 = 54;
   const slots = [];
   for (let k = 0; k < SLOTS; k++) {
-    // the dot shows where you stand: you start at the bottom, walking right moves it right
-    const a = (k * 360) / SLOTS + 180;
-    const [x1, y1] = polar(R0, a - 16), [x2, y2] = polar(R0, a + 16);
-    const p = document.createElementNS(NS, 'path');
-    p.setAttribute('d', `M${x1.toFixed(2)} ${y1.toFixed(2)} A${R0} ${R0} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`);
+    // the block shows where you stand: you start at the bottom, walking right moves it right
+    const [x, y] = polar(R0, (k * 360) / SLOTS + 180);
+    const p = document.createElementNS(NS, 'rect');
+    p.setAttribute('x', (Math.round(x) - 8).toString());
+    p.setAttribute('y', (Math.round(y) - 8).toString());
+    p.setAttribute('width', '16');
+    p.setAttribute('height', '16');
     p.setAttribute('class', 'slot');
     svg.append(p);
     slots.push(p);
   }
-  const me = document.createElementNS(NS, 'circle');
-  me.setAttribute('r', '7');
+  const me = document.createElementNS(NS, 'rect');
+  me.setAttribute('width', '10');
+  me.setAttribute('height', '10');
   me.setAttribute('class', 'me');
   me.setAttribute('hidden', '');
   svg.append(me);
@@ -292,10 +334,11 @@ function drawRing() {
   });
   if (rel == null) ring.me.setAttribute('hidden', '');
   else {
-    const [x, y] = polar(56, rel + 180);
+    // snap to whole units so the marker stays a crisp block
+    const [x, y] = polar(54, rel + 180);
     ring.me.removeAttribute('hidden');
-    ring.me.setAttribute('cx', x.toFixed(2));
-    ring.me.setAttribute('cy', y.toFixed(2));
+    ring.me.setAttribute('x', String(Math.round(x) - 5));
+    ring.me.setAttribute('y', String(Math.round(y) - 5));
   }
 }
 
@@ -307,18 +350,18 @@ function updateCaptureUI() {
   $('#capDone').disabled = n < 3;
   $('#capAuto').classList.toggle('invisible', !session.sensor);
   let hint;
-  if (!n) hint = '物を真ん中の円に入れて、まず1枚撮ります';
+  if (!n) hint = '物を まんなかの わくに入れて、まず1枚撮ります';
   else if (session.sensor) {
     const looking = state.curPitch != null && state.curPitch < -STEEP;
     hint = looking
       ? (top ? '真上からの写真は撮れています' : 'このままシャッターを押すと、真上からの写真になります')
       : filled >= SLOTS
-        ? (top ? '一周と真上、そろいました。「完了」を押してください' : '一周できました。真上から見下ろして1枚撮ると形が良くなります（なくてもOK）')
+        ? (top ? '一周と真上、そろいました。「完了」を押してください' : '一周できました。真上から1枚、低い位置から1〜2枚撮ると 形が良くなります（なくてもOK）')
         : autoShoot
-          ? '物を円に入れたまま横へ歩きます。黄色くない所で止まると自動で撮ります'
-          : '物を円に入れたまま横へ歩き、黄色くない所で撮ります';
+          ? '物を わくに入れたまま 横へ歩きます。黄色くない所で止まると 自動で撮ります'
+          : '物を わくに入れたまま 横へ歩き、黄色くない所で撮ります';
   } else {
-    hint = n >= SLOTS ? '撮れました。「完了」を押してください' : '物を円に入れたまま右へ回り込み、同じくらいの間隔で撮ります';
+    hint = n >= SLOTS ? '撮れました。「完了」を押してください' : '物を わくに入れたまま 右へ回りこみ、同じくらいの間隔で撮ります';
   }
   $('#capHint').textContent = hint;
   drawRing();
@@ -429,8 +472,8 @@ $('#capStart').addEventListener('click', async () => {
 });
 
 $('#capCancel').addEventListener('click', () => { stopCamera(); session = null; show('home'); });
-$('#capClose').addEventListener('click', () => {
-  if (session.shots.length && !confirm('撮った写真を消して戻りますか？')) return;
+$('#capClose').addEventListener('click', async () => {
+  if (session.shots.length && !(await ask('撮った写真を消して戻りますか？', { yes: '消して戻る', no: 'つづける', danger: true }))) return;
   stopCamera();
   session = null;
   show('home');
@@ -467,7 +510,7 @@ let segRun = null;
 
 function setBanner(kind, text, spin = false, action = null) {
   const b = $('#segStatus');
-  b.className = `banner ${kind}`;
+  b.className = `msg banner ${kind}`;
   b.replaceChildren();
   if (spin) {
     const s = document.createElement('span');
@@ -483,7 +526,7 @@ function setBanner(kind, text, spin = false, action = null) {
   if (action) {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'btn btn-outline btn-md';
+    btn.className = 'btn btn-sm';
     btn.textContent = action.label;
     btn.addEventListener('click', action.run);
     box.append(btn);
@@ -492,6 +535,23 @@ function setBanner(kind, text, spin = false, action = null) {
 }
 
 let flatCount = 0;
+
+// Points near the middle to try when the middle alone does not give a clean object
+// (the middle can land on a hole, a shiny spot or the table just below the object).
+const RETRY_POINTS = [[0.5, 0.44], [0.5, 0.56], [0.44, 0.5], [0.56, 0.5], [0.5, 0.38], [0.5, 0.62], [0.42, 0.44], [0.58, 0.44], [0.42, 0.56], [0.58, 0.56]];
+
+/** How much a cut-out looks like one object in the middle: 1 good, below 0 unusable. */
+function maskQuality(mask, W, H) {
+  const a = maskArea(mask) / (W * H);
+  if (a < 0.003 || a > 0.95) return -1;
+  let edge = 0, n = 0;
+  for (let x = 0; x < W; x++) { edge += mask[x] + mask[(H - 1) * W + x]; n += 2; }
+  for (let y = 0; y < H; y++) { edge += mask[y * W] + mask[y * W + W - 1]; n += 2; }
+  const middle = mask[(H >> 1) * W + (W >> 1)] ? 1 : 0.75;
+  const size = a < 0.015 ? a / 0.015 : a > 0.6 ? Math.max(0.2, 1 - (a - 0.6) * 2) : 1;
+  return middle * size * (1 - Math.min(1, (4 * edge) / n));
+}
+
 async function runSegment(seg, shot) {
   seg.setImage(frameData(shot), shot.id);
   let out = seg.segment(shot.seeds);
@@ -504,12 +564,26 @@ async function runSegment(seg, shot) {
       st = maskStats(out.data, out.w, out.h, shot.seeds);
     }
   }
-  const prob = resample(out.data, out.w, out.h, shot.fw, shot.fh);
+  const W = shot.fw, H = shot.fh;
+  let mask = cleanMask(resample(out.data, out.w, out.h, W, H), W, H, shot.seeds);
+  let q = maskQuality(mask, W, H), tries = 0;
+  if (shot.seedsDefault && q < 0.6) {
+    // The image is already encoded, so each extra point is cheap: keep the best.
+    for (const [x, y] of RETRY_POINTS) {
+      const seeds = [{ x, y, mode: 1 }];
+      const o = seg.segment(seeds);
+      const m = cleanMask(resample(o.data, o.w, o.h, W, H), W, H, seeds);
+      const qq = maskQuality(m, W, H);
+      tries++;
+      if (qq > q + 0.05) { q = qq; mask = m; shot.seeds = seeds; out = o; st = maskStats(o.data, o.w, o.h, seeds); }
+      if (q >= 0.9) break;
+    }
+  }
   const f = (v) => (Number.isFinite(v) ? (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(3)) : String(v));
-  shot.diag = `${seg.delegate || '-'} ${out.w}x${out.h} 範囲${f(st.min)}〜${f(st.max)} 点${f(st.seed)} 端${f(st.border)}`;
-  shot.mask = cleanMask(prob, shot.fw, shot.fh, shot.seeds);
+  shot.diag = `${seg.delegate || '-'} ${out.w}x${out.h} 範囲${f(st.min)}〜${f(st.max)} 点${f(st.seed)} 端${f(st.border)}${tries ? ` 再試行${tries}` : ''}`;
+  shot.mask = mask;
   shot.maskVer++;
-  const a = maskArea(shot.mask), all = shot.fw * shot.fh;
+  const a = maskArea(shot.mask), all = W * H;
   shot.status = a > all * 0.003 && a < all * 0.95 ? 'ok' : 'fail';
 }
 
@@ -600,9 +674,9 @@ function refreshTile(shot) {
   t.b.setAttribute('aria-label', `写真${session.shots.indexOf(shot) + 1}：${txt}。タップして直す`);
 }
 
-$('#revBack').addEventListener('click', () => {
+$('#revBack').addEventListener('click', async () => {
   if (state.reviewFrom === 'viewer' && session?.model) { openDraft(true); return; }
-  if (!confirm('撮った写真を消して図鑑に戻りますか？')) return;
+  if (!(await ask('撮った写真を消して図鑑に戻りますか？', { yes: '消して戻る', no: 'やめる', danger: true }))) return;
   session = null;
   show('home');
 });
@@ -645,27 +719,28 @@ function drawEditor() {
   const ctx = cv.getContext('2d');
   drawShot(ctx, shot, cv.width, cv.height);
   for (const s of shot.seeds) {
-    const x = s.x * cv.width, y = s.y * cv.height, r = 10 * dpr;
-    ctx.lineWidth = 3 * dpr;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fillStyle = s.mode === 2 ? '#ec0000' : '#ffffff';
-    ctx.strokeStyle = s.mode === 2 ? '#ffffff' : '#0017c1';
-    ctx.fill();
-    ctx.stroke();
+    // a square block: yellow = object, red with a cross = background
+    const u = 4 * dpr, x = Math.round(s.x * cv.width), y = Math.round(s.y * cv.height);
+    ctx.fillStyle = '#1a1c2c';
+    ctx.fillRect(x - 4 * u, y - 4 * u, 8 * u, 8 * u);
+    ctx.fillStyle = s.mode === 2 ? '#b13e53' : '#ffcd75';
+    ctx.fillRect(x - 3 * u, y - 3 * u, 6 * u, 6 * u);
     if (s.mode === 2) {
-      ctx.beginPath();
-      ctx.moveTo(x - r * 0.45, y - r * 0.45); ctx.lineTo(x + r * 0.45, y + r * 0.45);
-      ctx.moveTo(x + r * 0.45, y - r * 0.45); ctx.lineTo(x - r * 0.45, y + r * 0.45);
-      ctx.strokeStyle = '#ffffff';
-      ctx.stroke();
+      ctx.fillStyle = '#f4f4f4';
+      for (let k = -2; k <= 1; k++) {
+        ctx.fillRect(x + k * u, y + k * u, u, u);
+        ctx.fillRect(x - (k + 1) * u, y + k * u, u, u);
+      }
+    } else {
+      ctx.fillStyle = '#1a1c2c';
+      ctx.fillRect(x - u, y - u, 2 * u, 2 * u);
     }
   }
   if (!shot.use) {
     ctx.fillStyle = 'rgba(0,0,0,.55)';
     ctx.fillRect(0, 0, cv.width, cv.height);
-    ctx.fillStyle = '#fff';
-    ctx.font = `700 ${18 * dpr}px sans-serif`;
+    ctx.fillStyle = '#f4f4f4';
+    ctx.font = `${16 * dpr}px DotGothic16, sans-serif`;
     ctx.textAlign = 'center';
     ctx.fillText('この写真は使いません', cv.width / 2, cv.height / 2);
   }
@@ -735,7 +810,7 @@ function currentViews() {
   if (key !== session.viewsKey) {
     const n = used.length, sign = session.params.dir === 'left' ? 1 : -1;
     const pairs = used
-      .map((s, i) => [s, R.prepareView(s.mask, s.fw, s.fh, session.sensor ? s.basis : R.basisFromYaw((sign * i * 360) / n, session.params.tilt), { focal: R.focalFor(s.fw, s.fh) })])
+      .map((s, i) => [s, R.prepareView(s.mask, s.fw, s.fh, session.sensor ? s.basis : R.basisFromYaw((sign * i * 360) / n, session.params.tilt), { focal: focalOf(s) })])
       .filter(([, v]) => v);
     session.used = pairs.map((p) => p[0]);
     session.views = pairs.map((p) => p[1]);
@@ -1005,16 +1080,16 @@ $('#btnBg').addEventListener('click', () => {
 $('#btnRecut').addEventListener('click', () => openReview('viewer'));
 $('#btnSave').addEventListener('click', saveDraft);
 $('#vwSpin').addEventListener('click', () => viewer.setAutoRotate(!viewer.controls.autoRotate));
-$('#vwBack').addEventListener('click', () => {
+$('#vwBack').addEventListener('click', async () => {
   if (state.mode === 'saved') { show('home'); return; }
   if (session?.itemId) {
     const i = state.items.findIndex((it) => it.id === session.itemId);
-    if (!confirm('調整した内容を保存せずに戻りますか？')) return;
+    if (!(await ask('調整した内容を保存せずに戻りますか？', { yes: '戻る', no: 'やめる' }))) return;
     session = null;
     openSaved(Math.max(0, i));
     return;
   }
-  if (!confirm('図鑑に入れずに戻りますか？撮った写真とローポリは消えます。')) return;
+  if (!(await ask('図鑑に入れずに戻りますか？\n撮った写真とローポリは消えます。', { yes: '消して戻る', no: 'やめる', danger: true }))) return;
   session = null;
   show('home');
 });
@@ -1046,7 +1121,7 @@ async function saveDraft() {
     };
     const shots = [];
     for (const s of session.used) {
-      shots.push({ photo: await toBlob(s.photo, 'image/jpeg', 0.86), fw: s.fw, fh: s.fh, bits: packBits(s.mask), seeds: s.seeds, ori: s.ori, basis: s.basis });
+      shots.push({ photo: await toBlob(s.photo, 'image/jpeg', 0.86), fw: s.fw, fh: s.fh, fr: s.fr || null, bits: packBits(s.mask), seeds: s.seeds, ori: s.ori, basis: s.basis });
     }
     await db.putItem(item);
     await db.putSource({ id, sensor: session.sensor, shots });
@@ -1155,7 +1230,7 @@ $('#btnBg2').addEventListener('click', async () => {
 });
 $('#btnRename').addEventListener('click', async () => {
   const it = state.items[state.index];
-  const name = prompt('名前をつけます（空にすると番号に戻ります）', it.name || '');
+  const name = await ask('名前をつけます（空にすると番号に戻ります）', { yes: '決定', no: 'やめる', input: it.name || '' });
   if (name == null) return;
   it.name = name.trim().slice(0, 40);
   const images = await imagesOf(it);
@@ -1166,7 +1241,7 @@ $('#btnRename').addEventListener('click', async () => {
 });
 $('#btnDelete').addEventListener('click', async () => {
   const it = state.items[state.index];
-  if (!confirm(`「${titleOf(it)}」を図鑑から消しますか？元の写真も消えます。`)) return;
+  if (!(await ask(`「${titleOf(it)}」を図鑑から消しますか？\n元の写真も消えます。`, { yes: '消す', no: 'やめる', danger: true }))) return;
   await db.removeItem(it.id);
   await loadItems();
   if (state.items.length) openSaved(Math.min(state.index, state.items.length - 1));
@@ -1186,7 +1261,7 @@ $('#btnAdjust').addEventListener('click', async () => {
     s.params = { ...DEFAULTS, ...it.params };
     s.bg = it.bg;
     for (const r of src.shots) {
-      const shot = makeShot(await blobToCanvas(r.photo), r.ori);
+      const shot = makeShot(await blobToCanvas(r.photo), r.ori, r.fr || null);
       shot.basis = r.basis;
       shot.fw = r.fw;
       shot.fh = r.fh;
@@ -1261,7 +1336,7 @@ async function debugFromSession(s) {
       id: sh.id,
       photo: await blobToDataURL(await toBlob(sh.photo, 'image/jpeg', 0.92)),
       photoSize: [sh.photo.width, sh.photo.height],
-      frame: [sh.fw, sh.fh],
+      frame: [sh.fw, sh.fh], fr: sh.fr || null,
       ori: sh.ori, basis: sh.basis, rel: sh.rel,
       seeds: sh.seeds, use: sh.use, status: sh.status, diag: sh.diag || null,
       mask: sh.mask ? maskToDataURL(sh.mask, sh.fw, sh.fh) : null,
@@ -1280,7 +1355,7 @@ async function debugFromItem(it) {
   const shots = [];
   for (const r of src.shots) {
     shots.push({
-      photo: await blobToDataURL(r.photo), frame: [r.fw, r.fh],
+      photo: await blobToDataURL(r.photo), frame: [r.fw, r.fh], fr: r.fr || null,
       ori: r.ori, basis: r.basis, seeds: r.seeds, use: true, status: 'ok',
       mask: maskToDataURL(unpackBits(r.bits, r.fw * r.fh), r.fw, r.fh),
     });
@@ -1299,7 +1374,7 @@ async function importDebug(data) {
   s.sensor = !!data.session?.sensor;
   s.params = { ...DEFAULTS, ...(data.session?.params || {}) };
   for (const r of data.shots) {
-    const shot = makeShot(await blobToCanvas(dataURLToBlob(r.photo)), r.ori || null);
+    const shot = makeShot(await blobToCanvas(dataURLToBlob(r.photo)), r.ori || null, r.fr || null);
     if (r.basis) shot.basis = r.basis;
     if (r.frame) { shot.fw = r.frame[0]; shot.fh = r.frame[1]; }
     shot.rel = r.rel ?? null;

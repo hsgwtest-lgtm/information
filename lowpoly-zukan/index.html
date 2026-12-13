@@ -3,133 +3,134 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#ffffff">
+  <meta name="theme-color" content="#1a1c2c">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="apple-mobile-web-app-title" content="ローポリ図鑑">
   <meta name="description" content="街で見つけた物のまわりを一周撮るだけで、カクカクのローポリ3Dにして集められるPWA。処理はすべてiPhoneの中で行います。">
   <title>ローポリ図鑑</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&display=swap">
+  <link rel="stylesheet" href="./fonts/dotgothic16/font.css">
   <link rel="stylesheet" href="./css/app.css">
   <script src="./version.js"></script>
 </head>
 <body>
-  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-    <symbol id="i-back" viewBox="0 0 24 24"><path d="M15.5 4.5 8 12l7.5 7.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-    <symbol id="i-next" viewBox="0 0 24 24"><path d="M8.5 4.5 16 12l-7.5 7.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
-    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h3l1.6-2.4h6.8L17 8h3v11H4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="13.2" r="3.6" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
-    <symbol id="i-photos" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m4 17 5-5 4 4 2.5-2.5L20 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="15.5" cy="9.5" r="1.6" fill="currentColor"/></symbol>
-    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 7 4.5 11.5 9 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 11.5h9a5 5 0 0 1 0 10h-3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
-    <symbol id="i-spin" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M20 4v4.5h-4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-    <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.9 1.4-1.9-.5-1.2.3-2.3 1.6-2.3H17a4 4 0 0 0 4-4c0-5.2-4-9.8-9-9.8z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="7.5" cy="11" r="1.4" fill="currentColor"/><circle cx="10" cy="7" r="1.4" fill="currentColor"/><circle cx="14.5" cy="7" r="1.4" fill="currentColor"/></symbol>
-    <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V3.5M7.5 8 12 3.5 16.5 8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 11v9.5h14V11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/></symbol>
-    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="16" cy="7" r="2.3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="10" cy="17" r="2.3" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
-    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
-    <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20l1-4.5L15.5 5l3.5 3.5L8.5 19z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
-    <symbol id="i-scissors" viewBox="0 0 24 24"><circle cx="6.5" cy="7" r="2.6" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="6.5" cy="17" r="2.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.6 8.6 20 18M8.6 15.4 20 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
-    <symbol id="i-logo" viewBox="0 0 64 64"><path d="M32 6 54 20 48 46 32 58 16 46 10 20Z" fill="#5B47EE"/><path d="M32 6 54 20 34 28Z" fill="#8EC4FF"/><path d="M32 6 34 28 10 20Z" fill="#7A6BFF"/><path d="M10 20 34 28 16 46Z" fill="#3F2FC4"/><path d="M54 20 48 46 34 28Z" fill="#6E5CF7"/><path d="M34 28 48 46 32 58 16 46Z" fill="#2A1E8F"/></symbol>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" shape-rendering="crispEdges">
+<symbol id="i-back" viewBox="0 0 16 16"><path d="M10 2h3v1h-3zM9 3h3v1h-3zM8 4h3v1h-3zM7 5h3v1h-3zM6 6h3v1h-3zM5 7h3v1h-3zM5 8h3v1h-3zM6 9h3v1h-3zM7 10h3v1h-3zM8 11h3v1h-3zM9 12h3v1h-3zM10 13h3v1h-3z" fill="currentColor"/></symbol>
+<symbol id="i-close" viewBox="0 0 16 16"><path d="M2 2h3v1h-3zM11 2h3v1h-3zM2 3h4v1h-4zM10 3h4v1h-4zM3 4h4v1h-4zM9 4h4v1h-4zM4 5h8v1h-8zM5 6h6v1h-6zM6 7h4v1h-4zM6 8h4v1h-4zM5 9h6v1h-6zM4 10h8v1h-8zM3 11h4v1h-4zM9 11h4v1h-4zM2 12h4v1h-4zM10 12h4v1h-4zM2 13h3v1h-3zM11 13h3v1h-3z" fill="currentColor"/></symbol>
+<symbol id="i-camera" viewBox="0 0 16 16"><path d="M5 3h5v1h-5zM4 4h7v1h-7zM1 5h14v1h-14zM1 6h5v1h-5zM10 6h5v1h-5zM1 7h4v1h-4zM7 7h2v1h-2zM11 7h4v1h-4zM1 8h3v1h-3zM6 8h1v1h-1zM9 8h1v1h-1zM12 8h3v1h-3zM1 9h3v1h-3zM6 9h1v1h-1zM9 9h1v1h-1zM12 9h3v1h-3zM1 10h4v1h-4zM7 10h2v1h-2zM11 10h4v1h-4zM1 11h5v1h-5zM10 11h5v1h-5zM1 12h14v1h-14zM1 13h14v1h-14z" fill="currentColor"/></symbol>
+<symbol id="i-photos" viewBox="0 0 16 16"><path d="M1 2h14v1h-14zM1 3h1v1h-1zM14 3h1v1h-1zM1 4h1v1h-1zM10 4h2v1h-2zM14 4h1v1h-1zM1 5h1v1h-1zM9 5h4v1h-4zM14 5h1v1h-1zM1 6h1v1h-1zM10 6h2v1h-2zM14 6h1v1h-1zM1 7h1v1h-1zM14 7h1v1h-1zM1 8h1v1h-1zM6 8h1v1h-1zM14 8h1v1h-1zM1 9h1v1h-1zM5 9h3v1h-3zM14 9h1v1h-1zM1 10h1v1h-1zM4 10h5v1h-5zM11 10h1v1h-1zM14 10h1v1h-1zM1 11h1v1h-1zM3 11h7v1h-7zM11 11h2v1h-2zM14 11h1v1h-1zM1 12h14v1h-14zM1 13h14v1h-14z" fill="currentColor"/></symbol>
+<symbol id="i-undo" viewBox="0 0 16 16"><path d="M5 2h1v1h-1zM4 3h2v1h-2zM3 4h10v1h-10zM2 5h11v1h-11zM3 6h2v1h-2zM12 6h2v1h-2zM4 7h1v1h-1zM13 7h2v1h-2zM13 8h2v1h-2zM13 9h2v1h-2zM13 10h2v1h-2zM12 11h2v1h-2zM4 12h9v1h-9zM4 13h8v1h-8z" fill="currentColor"/></symbol>
+<symbol id="i-spin" viewBox="0 0 16 16"><path d="M5 2h6v1h-6zM13 2h1v1h-1zM4 3h8v1h-8zM13 3h1v1h-1zM3 4h3v1h-3zM10 4h4v1h-4zM2 5h3v1h-3zM11 5h3v1h-3zM2 6h2v1h-2zM10 6h4v1h-4zM2 7h2v1h-2zM2 8h2v1h-2zM2 9h2v1h-2zM2 10h3v1h-3zM11 10h3v1h-3zM3 11h3v1h-3zM10 11h3v1h-3zM4 12h8v1h-8zM5 13h6v1h-6z" fill="currentColor"/></symbol>
+<symbol id="i-palette" viewBox="0 0 16 16"><path d="M5 2h6v1h-6zM3 3h10v1h-10zM2 4h3v1h-3zM7 4h7v1h-7zM1 5h4v1h-4zM7 5h2v1h-2zM11 5h4v1h-4zM1 6h10v1h-10zM13 6h2v1h-2zM1 7h4v1h-4zM7 7h8v1h-8zM1 8h4v1h-4zM7 8h6v1h-6zM1 9h11v1h-11zM1 10h10v1h-10zM2 11h10v1h-10zM3 12h10v1h-10zM5 13h6v1h-6z" fill="currentColor"/></symbol>
+<symbol id="i-share" viewBox="0 0 16 16"><path d="M7 1h2v1h-2zM6 2h4v1h-4zM5 3h6v1h-6zM4 4h8v1h-8zM7 5h2v1h-2zM7 6h2v1h-2zM7 7h2v1h-2zM2 8h3v1h-3zM7 8h2v1h-2zM11 8h3v1h-3zM2 9h2v1h-2zM12 9h2v1h-2zM2 10h2v1h-2zM12 10h2v1h-2zM2 11h2v1h-2zM12 11h2v1h-2zM2 12h12v1h-12zM2 13h12v1h-12z" fill="currentColor"/></symbol>
+<symbol id="i-sliders" viewBox="0 0 16 16"><path d="M10 3h2v1h-2zM1 4h9v1h-9zM12 4h3v1h-3zM1 5h9v1h-9zM12 5h3v1h-3zM10 6h2v1h-2zM4 9h2v1h-2zM1 10h3v1h-3zM6 10h9v1h-9zM1 11h3v1h-3zM6 11h9v1h-9zM4 12h2v1h-2z" fill="currentColor"/></symbol>
+<symbol id="i-trash" viewBox="0 0 16 16"><path d="M5 1h6v1h-6zM5 2h1v1h-1zM10 2h1v1h-1zM2 3h12v1h-12zM2 4h12v1h-12zM3 6h10v1h-10zM3 7h1v1h-1zM5 7h2v1h-2zM8 7h2v1h-2zM11 7h1v1h-1zM3 8h1v1h-1zM5 8h2v1h-2zM8 8h2v1h-2zM11 8h2v1h-2zM3 9h1v1h-1zM5 9h2v1h-2zM8 9h2v1h-2zM11 9h2v1h-2zM3 10h1v1h-1zM5 10h2v1h-2zM8 10h2v1h-2zM11 10h2v1h-2zM3 11h1v1h-1zM5 11h2v1h-2zM8 11h2v1h-2zM11 11h2v1h-2zM3 12h10v1h-10zM4 13h8v1h-8z" fill="currentColor"/></symbol>
+<symbol id="i-pen" viewBox="0 0 16 16"><path d="M11 2h2v1h-2zM10 3h4v1h-4zM9 4h6v1h-6zM8 5h6v1h-6zM7 6h6v1h-6zM6 7h6v1h-6zM5 8h6v1h-6zM4 9h6v1h-6zM3 10h6v1h-6zM2 11h1v1h-1zM4 11h4v1h-4zM2 12h2v1h-2zM5 12h2v1h-2zM2 13h4v1h-4z" fill="currentColor"/></symbol>
+<symbol id="i-scissors" viewBox="0 0 16 16"><path d="M2 1h3v1h-3zM1 2h1v1h-1zM5 2h1v1h-1zM13 2h2v1h-2zM1 3h1v1h-1zM5 3h1v1h-1zM12 3h3v1h-3zM1 4h1v1h-1zM5 4h1v1h-1zM11 4h3v1h-3zM2 5h4v1h-4zM10 5h3v1h-3zM5 6h7v1h-7zM7 7h3v1h-3zM5 8h7v1h-7zM2 9h4v1h-4zM10 9h3v1h-3zM1 10h1v1h-1zM5 10h1v1h-1zM11 10h3v1h-3zM1 11h1v1h-1zM5 11h1v1h-1zM12 11h3v1h-3zM1 12h1v1h-1zM5 12h1v1h-1zM13 12h2v1h-2zM2 13h3v1h-3z" fill="currentColor"/></symbol>
+<symbol id="i-check" viewBox="0 0 16 16"><path d="M13 3h2v1h-2zM12 4h3v1h-3zM11 5h3v1h-3zM10 6h3v1h-3zM1 7h2v1h-2zM9 7h3v1h-3zM1 8h3v1h-3zM8 8h3v1h-3zM2 9h3v1h-3zM7 9h3v1h-3zM3 10h6v1h-6zM4 11h4v1h-4zM5 12h2v1h-2z" fill="currentColor"/></symbol>
+<symbol id="i-plus" viewBox="0 0 16 16"><path d="M6 2h4v1h-4zM6 3h4v1h-4zM6 4h4v1h-4zM6 5h4v1h-4zM2 6h12v1h-12zM2 7h12v1h-12zM2 8h12v1h-12zM2 9h12v1h-12zM6 10h4v1h-4zM6 11h4v1h-4zM6 12h4v1h-4zM6 13h4v1h-4z" fill="currentColor"/></symbol>
+<symbol id="i-next" viewBox="0 0 16 16"><path d="M3 2h3v1h-3zM4 3h3v1h-3zM5 4h3v1h-3zM6 5h3v1h-3zM7 6h3v1h-3zM8 7h3v1h-3zM8 8h3v1h-3zM7 9h3v1h-3zM6 10h3v1h-3zM5 11h3v1h-3zM4 12h3v1h-3zM3 13h3v1h-3z" fill="currentColor"/></symbol>
+<symbol id="i-logo" viewBox="0 0 16 16"><path d="M5 1h6v1h-6zM4 2h1v1h-1zM11 2h1v1h-1zM3 3h1v1h-1zM12 3h1v1h-1zM2 4h1v1h-1zM13 4h1v1h-1zM1 5h14v1h-14zM1 6h1v1h-1zM14 6h1v1h-1zM2 7h1v1h-1zM13 7h1v1h-1zM3 8h1v1h-1zM12 8h1v1h-1zM4 9h1v1h-1zM12 9h1v1h-1zM5 10h1v1h-1zM11 10h1v1h-1zM6 11h1v1h-1zM10 11h1v1h-1zM7 12h1v1h-1zM9 12h1v1h-1zM8 13h1v1h-1z" fill="#1a1c2c"/><path d="M5 2h2v1h-2zM4 3h1v1h-1z" fill="#f4f4f4"/><path d="M7 2h2v1h-2zM5 3h4v1h-4zM3 4h6v1h-6zM2 6h3v1h-3zM3 7h1v1h-1z" fill="#73eff7"/><path d="M9 2h1v1h-1zM9 3h2v1h-2zM9 4h3v1h-3zM5 6h5v1h-5zM4 7h5v1h-5zM4 8h5v1h-5zM5 9h4v1h-4zM6 10h3v1h-3zM7 11h2v1h-2z" fill="#41a6f6"/><path d="M10 2h1v1h-1zM11 3h1v1h-1zM12 4h1v1h-1zM10 6h3v1h-3zM9 7h3v1h-3zM9 8h3v1h-3zM9 9h2v1h-2zM9 10h1v1h-1zM9 11h1v1h-1zM8 12h1v1h-1z" fill="#3b5dc9"/><path d="M13 6h1v1h-1zM12 7h1v1h-1zM11 9h1v1h-1zM10 10h1v1h-1z" fill="#29366f"/></symbol>
   </svg>
 
-  <!-- ============ 図鑑 ============ -->
-  <section id="home" class="screen" aria-labelledby="homeTitle">
-    <header class="appbar">
-      <div class="brand">
-        <svg class="logo" aria-hidden="true"><use href="#i-logo"/></svg>
-        <h1 id="homeTitle">ローポリ図鑑</h1>
-      </div>
-      <p id="count" class="count">0体</p>
+  <!-- ================= 図鑑 ================= -->
+  <section id="home" class="screen scr-home" aria-labelledby="homeTitle">
+    <header class="bar">
+      <svg class="logo" aria-hidden="true"><use href="#i-logo"/></svg>
+      <h1 id="homeTitle" class="bar-title big">ローポリ図鑑</h1>
+      <p id="count" class="chip">0体</p>
     </header>
-    <main class="home-main">
+    <main class="scroll home-main">
       <div id="empty" class="empty" hidden>
-        <div class="empty-hero" aria-hidden="true">
-          <svg><use href="#i-logo"/></svg>
+        <div class="msg">
+          <p>まだ なにも あつめていない。<br>街で 気になる物を 見つけたら、まわりを ぐるっと撮って ローポリにしよう！</p>
         </div>
-        <h2 class="empty-title">街で見つけた物を、<br>カクカクの3Dにして集めよう。</h2>
-        <ol class="steps">
-          <li><span class="step-no">1</span><span>気になる物を真ん中に入れて1枚撮る</span></li>
-          <li><span class="step-no">2</span><span>物を見たまま、まわりを歩いて一周撮る（8枚）</span></li>
-          <li><span class="step-no">3</span><span>切り抜きを確認すると、ローポリができあがる</span></li>
+        <ol class="steps card">
+          <li><span class="step-no">1</span><span>気になる物を まんなかの わくに入れて 1枚撮る</span></li>
+          <li><span class="step-no">2</span><span>物を見たまま まわりを歩いて 一周撮る（8枚）</span></li>
+          <li><span class="step-no">3</span><span>切り抜きを確かめると ローポリのできあがり</span></li>
         </ol>
-        <p class="note">写真も3Dも、このiPhoneの中だけで処理・保存します。</p>
+        <p class="fine">写真も3Dも このiPhoneの中だけで 作って保存します。</p>
       </div>
       <ul id="grid" class="grid" aria-label="採集した物"></ul>
-      <label class="btn btn-outline btn-md wide debug-only dbg-btn" for="pickDebug" role="button" tabindex="0" hidden>調整用データを読み込む（デバッグ）</label>
+      <label class="btn btn-sm wide debug-only dbg-btn" for="pickDebug" role="button" tabindex="0" hidden>調整用データを読み込む（デバッグ）</label>
       <input id="pickDebug" type="file" accept="application/json,.json" hidden>
       <button id="appVersion" class="app-version" type="button" aria-label="バージョン（5回タップでデバッグモード切り替え）"></button>
     </main>
     <div class="actionbar">
-      <button id="btnShoot" class="btn btn-solid btn-lg grow" type="button"><svg class="ico" aria-hidden="true"><use href="#i-camera"/></svg>撮って採集</button>
-      <label class="btn btn-outline btn-lg" for="pick" role="button" tabindex="0"><svg class="ico" aria-hidden="true"><use href="#i-photos"/></svg>写真から</label>
+      <button id="btnShoot" class="btn btn-primary btn-lg grow" type="button"><svg class="ico" aria-hidden="true"><use href="#i-camera"/></svg>撮って採集</button>
+      <label class="btn btn-lg" for="pick" role="button" tabindex="0"><svg class="ico" aria-hidden="true"><use href="#i-photos"/></svg>写真から</label>
       <input id="pick" type="file" accept="image/*" multiple hidden>
     </div>
   </section>
 
-  <!-- ============ 撮影 ============ -->
-  <section id="capture" class="screen dark" aria-label="撮影" hidden>
-    <video id="video" playsinline muted autoplay></video>
-    <div class="cap-top">
-      <button id="capClose" class="round-btn" type="button" aria-label="撮影をやめる"><svg><use href="#i-close"/></svg></button>
-      <p id="capCount" class="cap-count" aria-live="polite">0 / 8</p>
-      <button id="capUndo" class="round-btn" type="button" aria-label="最後の1枚を消す" disabled><svg><use href="#i-undo"/></svg></button>
+  <!-- ================= 撮影 ================= -->
+  <section id="capture" class="screen scr-capture" aria-label="撮影" hidden>
+    <header class="bar">
+      <button id="capClose" class="icon-btn" type="button" aria-label="撮影をやめる"><svg><use href="#i-close"/></svg></button>
+      <p id="capCount" class="bar-title cap-count" aria-live="polite">0 / 8</p>
+      <button id="capUndo" class="icon-btn" type="button" aria-label="最後の1枚を消す" disabled><svg><use href="#i-undo"/></svg></button>
+    </header>
+    <div class="finder" id="finder">
+      <video id="video" playsinline muted autoplay></video>
+      <div class="reticle" aria-hidden="true"><i class="c1"></i><i class="c2"></i><i class="c3"></i><i class="c4"></i><b></b></div>
+      <div id="flash" class="flash" aria-hidden="true"></div>
     </div>
-    <div class="reticle" aria-hidden="true"><i></i></div>
-    <p id="capHint" class="cap-hint">物を真ん中の円に入れて、まず1枚撮ります</p>
-    <div class="cap-bottom">
-      <button id="capAuto" class="cap-chip" type="button" aria-pressed="true">自動撮影</button>
-      <div class="dial">
-        <svg id="ring" viewBox="-64 -64 128 128" aria-hidden="true"></svg>
-        <button id="shutter" class="shutter" type="button" aria-label="撮影"></button>
+    <div class="cap-hud">
+      <p id="capHint" class="msg cap-hint">物を まんなかの わくに入れて、まず1枚撮ります</p>
+      <div class="cap-bottom">
+        <button id="capAuto" class="btn btn-sm toggle" type="button" aria-pressed="true">自動撮影</button>
+        <div class="dial">
+          <svg id="ring" viewBox="-64 -64 128 128" aria-hidden="true" shape-rendering="crispEdges"></svg>
+          <button id="shutter" class="shutter" type="button" aria-label="撮影"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 0h6v1h-6zM3 1h10v1h-10zM2 2h12v1h-12zM1 3h14v1h-14zM1 4h14v1h-14zM0 5h16v1h-16zM0 6h16v1h-16zM0 7h16v1h-16zM0 8h16v1h-16zM0 9h16v1h-16zM0 10h16v1h-16zM1 11h14v1h-14zM1 12h14v1h-14zM2 13h12v1h-12zM3 14h10v1h-10zM5 15h6v1h-6z" fill="#1a1c2c"/><path d="M5 1h6v1h-6zM4 2h8v1h-8zM3 3h10v1h-10zM2 4h12v1h-12zM1 5h14v1h-14zM1 6h14v1h-14zM1 7h14v1h-14zM1 8h14v1h-14zM1 9h14v1h-14zM1 10h14v1h-14zM2 11h12v1h-12zM3 12h10v1h-10zM4 13h8v1h-8zM5 14h6v1h-6z" fill="#f4f4f4"/><path d="M5 3h6v1h-6zM4 4h8v1h-8zM3 5h10v1h-10zM3 6h10v1h-10zM3 7h10v1h-10zM3 8h10v1h-10zM3 9h10v1h-10zM3 10h10v1h-10zM4 11h8v1h-8zM5 12h6v1h-6z" fill="#1a1c2c"/><path d="M5 4h6v1h-6zM4 5h8v1h-8zM4 6h8v1h-8zM4 7h8v1h-8zM4 8h8v1h-8zM4 9h8v1h-8zM4 10h8v1h-8zM5 11h6v1h-6z" fill="#ffcd75"/><path d="M5 5h2v1h-2zM5 6h1v1h-1z" fill="#fff4d6"/></svg></button>
+        </div>
+        <button id="capDone" class="btn btn-primary" type="button" disabled>完了</button>
       </div>
-      <button id="capDone" class="btn btn-solid btn-md" type="button" disabled>完了</button>
     </div>
-    <div id="flash" class="flash" aria-hidden="true"></div>
 
     <div id="capIntro" class="cap-intro">
-      <div class="sheet">
-        <h2>まわりを一周して撮影します</h2>
+      <div class="dialog">
+        <h2 class="dialog-title">まわりを 一周して 撮影します</h2>
         <ol class="steps">
-          <li><span class="step-no">1</span><span>物を画面の円の中に入れて、1枚目を撮る</span></li>
-          <li><span class="step-no">2</span><span>物を円に入れたまま、横に歩いて回り込む</span></li>
-          <li><span class="step-no">3</span><span>止まると自動で撮影。8か所そろえば完了（最後に真上から1枚あると、より正確に）</span></li>
+          <li><span class="step-no">1</span><span>物を まんなかの わくに入れて、1枚目を撮る</span></li>
+          <li><span class="step-no">2</span><span>物を わくに入れたまま、横に歩いて 回りこむ</span></li>
+          <li><span class="step-no">3</span><span>止まると自動で撮影。8か所そろえば完了（最後に真上から1枚、低い位置から1〜2枚あると より正確に）</span></li>
         </ol>
-        <p class="note">歩いた角度はiPhoneの動きのセンサーで記録します。物の全体が画面に入る距離で撮ってください。</p>
-        <button id="capStart" class="btn btn-solid btn-lg wide" type="button">カメラとセンサーを許可して開始</button>
-        <button id="capCancel" class="btn btn-text btn-md wide" type="button">やめる</button>
+        <p class="fine">歩いた角度は iPhoneの動きのセンサーで記録します。物の全体が わくに入る距離で 撮ってください。</p>
+        <button id="capStart" class="btn btn-primary btn-lg wide" type="button">カメラとセンサーを許可して開始</button>
+        <button id="capCancel" class="btn btn-sm wide" type="button">やめる</button>
       </div>
     </div>
   </section>
 
-  <!-- ============ 切り抜きの確認 ============ -->
-  <section id="review" class="screen" aria-labelledby="revTitle" hidden>
-    <header class="appbar">
+  <!-- ================= 切り抜きの確認 ================= -->
+  <section id="review" class="screen scr-review" aria-labelledby="revTitle" hidden>
+    <header class="bar">
       <button id="revBack" class="icon-btn" type="button" aria-label="戻る"><svg><use href="#i-back"/></svg></button>
-      <h1 id="revTitle">切り抜きの確認</h1>
-      <span class="appbar-spacer"></span>
+      <h1 id="revTitle" class="bar-title">切り抜きの確認</h1>
+      <span class="bar-spacer"></span>
     </header>
-    <main class="page">
+    <main class="scroll">
       <div id="segStatus" class="banner" role="status"></div>
-      <p class="lead">青く塗られた部分が「物」として使われます。ずれている写真はタップして直せます。</p>
+      <p class="lead">青い部分が「物」として使われます。ずれている写真は タップして直せます。</p>
       <ul id="revGrid" class="rev-grid"></ul>
-      <button id="dbgReview" class="btn btn-outline btn-md wide debug-only dbg-btn" type="button" hidden>調整用データを書き出す（デバッグ）</button>
+      <button id="dbgReview" class="btn btn-sm wide debug-only dbg-btn" type="button" hidden>調整用データを書き出す（デバッグ）</button>
     </main>
     <div class="actionbar">
-      <button id="btnBuild" class="btn btn-solid btn-lg grow" type="button" disabled>ローポリにする</button>
+      <button id="btnBuild" class="btn btn-primary btn-lg grow" type="button" disabled>ローポリにする</button>
     </div>
   </section>
 
-  <!-- ============ 切り抜きを直す ============ -->
-  <section id="editor" class="screen" aria-labelledby="edTitle" hidden>
-    <header class="appbar">
+  <!-- ================= 切り抜きを直す ================= -->
+  <section id="editor" class="screen scr-editor" aria-labelledby="edTitle" hidden>
+    <header class="bar">
       <button id="edBack" class="icon-btn" type="button" aria-label="一覧に戻る"><svg><use href="#i-back"/></svg></button>
-      <h1 id="edTitle">切り抜きを直す</h1>
-      <p id="edPos" class="count">1 / 8</p>
+      <h1 id="edTitle" class="bar-title">切り抜きを直す</h1>
+      <p id="edPos" class="chip">1 / 8</p>
     </header>
     <div class="ed-stage" id="edStage">
       <canvas id="edCanvas" aria-label="写真。タップした所を物または背景として指定します"></canvas>
@@ -143,20 +144,20 @@
       </div>
       <p class="hint">写真の上をタップして指定します。</p>
       <div class="row">
-        <button id="edReset" class="btn btn-outline btn-md" type="button">最初に戻す</button>
-        <button id="edUse" class="btn btn-outline btn-md" type="button">使わない</button>
+        <button id="edReset" class="btn btn-sm" type="button">最初に戻す</button>
+        <button id="edUse" class="btn btn-sm" type="button">使わない</button>
       </div>
     </div>
     <div class="actionbar">
-      <button id="edDone" class="btn btn-solid btn-lg grow" type="button">確認に戻る</button>
+      <button id="edDone" class="btn btn-primary btn-lg grow" type="button">確認に戻る</button>
     </div>
   </section>
 
-  <!-- ============ ビュワー ============ -->
-  <section id="viewer" class="screen" aria-labelledby="vwTitle" hidden>
-    <header class="appbar">
+  <!-- ================= ビュワー ================= -->
+  <section id="viewer" class="screen scr-viewer" aria-labelledby="vwTitle" hidden>
+    <header class="bar">
       <button id="vwBack" class="icon-btn" type="button" aria-label="戻る"><svg><use href="#i-back"/></svg></button>
-      <h1 id="vwTitle">できあがり</h1>
+      <h1 id="vwTitle" class="bar-title">できあがり</h1>
       <button id="vwSpin" class="icon-btn" type="button" aria-label="自動で回す" aria-pressed="true"><svg><use href="#i-spin"/></svg></button>
     </header>
     <div class="stage" id="stage">
@@ -167,85 +168,98 @@
       </figure>
       <button id="itemPrev" class="side-btn left" type="button" aria-label="前の物" hidden><svg><use href="#i-back"/></svg></button>
       <button id="itemNext" class="side-btn right" type="button" aria-label="次の物" hidden><svg><use href="#i-next"/></svg></button>
-      <p id="vwBusy" class="stage-busy" hidden>更新中…</p>
+      <p id="vwBusy" class="stage-busy" hidden>こうしんちゅう…</p>
     </div>
     <div class="panel">
       <div id="draftPanel">
         <details class="adjust" id="adjust">
-          <summary>形と模様を調整する</summary>
-          <div class="field">
-            <div class="field-head"><span id="shapeLabel">形のタイプ</span></div>
-            <div class="segmented" role="radiogroup" aria-labelledby="shapeLabel" id="ctlShape">
-              <button type="button" role="radio" aria-checked="true" data-v="box">かっちり</button>
-              <button type="button" role="radio" aria-checked="false" data-v="round">まるみ</button>
-            </div>
-            <p class="hint">かっちり：箱・機械・缶など（上と横を平らに）。まるみ：果物・置物など。</p>
-          </div>
-          <div class="field">
-            <div class="field-head"><label for="ctlFaces">ポリゴン数</label><output id="ctlFacesOut" for="ctlFaces">300</output></div>
-            <input id="ctlFaces" type="range" min="60" max="1200" step="20" value="300">
-          </div>
-          <div class="field">
-            <div class="field-head"><label for="ctlLoose">削り方</label><output id="ctlLooseOut" for="ctlLoose">ふつう</output></div>
-            <input id="ctlLoose" type="range" min="0" max="3" step="1" value="1">
-          </div>
-          <div class="field">
-            <div class="field-head"><span id="texLabel">模様の細かさ</span></div>
-            <div class="segmented" role="radiogroup" aria-labelledby="texLabel" id="ctlTex">
-              <button type="button" role="radio" aria-checked="false" data-v="64">あらい</button>
-              <button type="button" role="radio" aria-checked="true" data-v="128">ふつう</button>
-              <button type="button" role="radio" aria-checked="false" data-v="256">こまかい</button>
-            </div>
-          </div>
-          <div id="noSensor" hidden>
-            <p class="hint">動きのセンサーなしの写真です。撮ったときの様子を選ぶと形が合いやすくなります。</p>
+          <summary><svg class="ico" aria-hidden="true"><use href="#i-sliders"/></svg>形と模様を調整する</summary>
+          <div class="fields">
             <div class="field">
-              <div class="field-head"><span id="dirLabel">撮った順番の回り方</span></div>
-              <div class="segmented" role="radiogroup" aria-labelledby="dirLabel" id="ctlDir">
-                <button type="button" role="radio" aria-checked="true" data-v="right">右へ回った</button>
-                <button type="button" role="radio" aria-checked="false" data-v="left">左へ回った</button>
+              <div class="field-head"><span id="shapeLabel">形のタイプ</span></div>
+              <div class="segmented" role="radiogroup" aria-labelledby="shapeLabel" id="ctlShape">
+                <button type="button" role="radio" aria-checked="true" data-v="box">かっちり</button>
+                <button type="button" role="radio" aria-checked="false" data-v="round">まるみ</button>
               </div>
+              <p class="hint">かっちり：箱・機械・缶など（上と横を平らに）。まるみ：果物・置物など。</p>
             </div>
             <div class="field">
-              <div class="field-head"><span id="tiltLabel">撮った高さ</span></div>
-              <div class="segmented" role="radiogroup" aria-labelledby="tiltLabel" id="ctlTilt">
-                <button type="button" role="radio" aria-checked="false" data-v="0">真横から</button>
-                <button type="button" role="radio" aria-checked="true" data-v="-15">少し上から</button>
-                <button type="button" role="radio" aria-checked="false" data-v="-30">上から</button>
+              <div class="field-head"><label for="ctlFaces">ポリゴン数</label><output id="ctlFacesOut" for="ctlFaces">300</output></div>
+              <input id="ctlFaces" type="range" min="60" max="1200" step="20" value="300">
+            </div>
+            <div class="field">
+              <div class="field-head"><label for="ctlLoose">削り方</label><output id="ctlLooseOut" for="ctlLoose">ふつう</output></div>
+              <input id="ctlLoose" type="range" min="0" max="3" step="1" value="1">
+            </div>
+            <div class="field">
+              <div class="field-head"><span id="texLabel">模様の細かさ</span></div>
+              <div class="segmented" role="radiogroup" aria-labelledby="texLabel" id="ctlTex">
+                <button type="button" role="radio" aria-checked="false" data-v="64">あらい</button>
+                <button type="button" role="radio" aria-checked="true" data-v="128">ふつう</button>
+                <button type="button" role="radio" aria-checked="false" data-v="256">こまかい</button>
               </div>
             </div>
+            <div id="noSensor" hidden>
+              <p class="hint">動きのセンサーなしの写真です。撮ったときの様子を選ぶと 形が合いやすくなります。</p>
+              <div class="field">
+                <div class="field-head"><span id="dirLabel">撮った順番の回り方</span></div>
+                <div class="segmented" role="radiogroup" aria-labelledby="dirLabel" id="ctlDir">
+                  <button type="button" role="radio" aria-checked="true" data-v="right">右へ回った</button>
+                  <button type="button" role="radio" aria-checked="false" data-v="left">左へ回った</button>
+                </div>
+              </div>
+              <div class="field">
+                <div class="field-head"><span id="tiltLabel">撮った高さ</span></div>
+                <div class="segmented" role="radiogroup" aria-labelledby="tiltLabel" id="ctlTilt">
+                  <button type="button" role="radio" aria-checked="false" data-v="0">真横から</button>
+                  <button type="button" role="radio" aria-checked="true" data-v="-15">少し上から</button>
+                  <button type="button" role="radio" aria-checked="false" data-v="-30">上から</button>
+                </div>
+              </div>
+            </div>
+            <label class="check"><input id="ctlBright" type="checkbox" checked><span>明るさを自動で補正</span></label>
+            <label class="check"><input id="ctlPixel" type="checkbox"><span>模様をドットで表示</span></label>
+            <button id="btnRecut" class="btn btn-sm" type="button"><svg class="ico" aria-hidden="true"><use href="#i-scissors"/></svg>切り抜きを直す</button>
           </div>
-          <label class="check"><input id="ctlBright" type="checkbox" checked><span>明るさを自動で補正</span></label>
-          <label class="check"><input id="ctlPixel" type="checkbox"><span>模様をドットで表示</span></label>
-          <button id="btnRecut" class="btn btn-text btn-md" type="button"><svg class="ico" aria-hidden="true"><use href="#i-scissors"/></svg>切り抜きを直す</button>
         </details>
-        <button id="dbgDraft" class="btn btn-outline btn-md wide debug-only dbg-btn" type="button" hidden>調整用データを書き出す（デバッグ）</button>
+        <button id="dbgDraft" class="btn btn-sm wide debug-only dbg-btn" type="button" hidden>調整用データを書き出す（デバッグ）</button>
       </div>
       <div id="savedPanel" hidden>
         <p id="savedMeta" class="meta"></p>
         <div class="grid-btns">
-          <button id="btnBg2" class="btn btn-outline btn-md" type="button"><svg class="ico" aria-hidden="true"><use href="#i-palette"/></svg>背景色</button>
-          <button id="btnAdjust" class="btn btn-outline btn-md" type="button"><svg class="ico" aria-hidden="true"><use href="#i-sliders"/></svg>調整する</button>
-          <button id="btnExport" class="btn btn-outline btn-md" type="button"><svg class="ico" aria-hidden="true"><use href="#i-share"/></svg>3Dデータ</button>
-          <button id="btnRename" class="btn btn-outline btn-md" type="button"><svg class="ico" aria-hidden="true"><use href="#i-pen"/></svg>名前</button>
+          <button id="btnBg2" class="btn" type="button"><svg class="ico" aria-hidden="true"><use href="#i-palette"/></svg>背景色</button>
+          <button id="btnAdjust" class="btn" type="button"><svg class="ico" aria-hidden="true"><use href="#i-sliders"/></svg>調整する</button>
+          <button id="btnExport" class="btn" type="button"><svg class="ico" aria-hidden="true"><use href="#i-share"/></svg>3Dデータ</button>
+          <button id="btnRename" class="btn" type="button"><svg class="ico" aria-hidden="true"><use href="#i-pen"/></svg>名前</button>
         </div>
-        <button id="btnDelete" class="btn btn-text btn-md danger" type="button"><svg class="ico" aria-hidden="true"><use href="#i-trash"/></svg>図鑑から消す</button>
-        <button id="dbgSaved" class="btn btn-outline btn-md wide debug-only dbg-btn" type="button" hidden>調整用データを書き出す（デバッグ）</button>
+        <button id="btnDelete" class="btn btn-danger btn-sm wide" type="button"><svg class="ico" aria-hidden="true"><use href="#i-trash"/></svg>図鑑から消す</button>
+        <button id="dbgSaved" class="btn btn-sm wide debug-only dbg-btn" type="button" hidden>調整用データを書き出す（デバッグ）</button>
       </div>
     </div>
     <div class="actionbar" id="draftBar">
-      <button id="btnBg" class="btn btn-outline btn-lg narrow" type="button"><svg class="ico" aria-hidden="true"><use href="#i-palette"/></svg>背景色</button>
-      <button id="btnSave" class="btn btn-solid btn-lg grow" type="button">図鑑に入れる</button>
+      <button id="btnBg" class="btn btn-lg" type="button"><svg class="ico" aria-hidden="true"><use href="#i-palette"/></svg>背景色</button>
+      <button id="btnSave" class="btn btn-primary btn-lg grow" type="button">図鑑に入れる</button>
     </div>
   </section>
 
+  <!-- ================= 共通 ================= -->
   <div id="busy" class="busy" hidden>
-    <div class="busy-card" role="alert" aria-live="assertive">
-      <span class="spinner" aria-hidden="true"></span>
+    <div class="msg busy-card" role="alert" aria-live="assertive">
+      <span class="loader" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
       <p id="busyText">処理しています…</p>
     </div>
   </div>
-  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="ask" class="ask" hidden>
+    <form class="dialog" id="askForm">
+      <p id="askText" class="ask-text"></p>
+      <input id="askInput" class="text-input" type="text" maxlength="40" autocomplete="off" hidden>
+      <div class="row">
+        <button id="askNo" class="btn" type="button">いいえ</button>
+        <button id="askYes" class="btn btn-primary" type="submit">はい</button>
+      </div>
+    </form>
+  </div>
+  <div id="toast" class="toast msg" role="status" aria-live="polite"></div>
 
   <script type="module" src="./js/app.js"></script>
 </body>
