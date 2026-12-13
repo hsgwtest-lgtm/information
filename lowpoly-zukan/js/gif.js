@@ -31,6 +31,11 @@ export class GifMaker {
     this.size = 360;
     this.running = false;
     this.t0 = 0;
+    this.yaw = 0;      // extra turn chosen by dragging the preview
+    this.elev = 14;    // degrees the camera looks down
+    this.baseYaw = 0;
+    this.onAngle = null;
+    this.bindDrag();
     const stage = canvas.closest('.gif-stage');
     if (stage) new ResizeObserver(() => { if (this.running) this.resize(); }).observe(stage);
   }
@@ -52,7 +57,8 @@ export class GifMaker {
     // show the side the first photo was taken from, turned a little (three-quarter view)
     const f = front ? toThree(front).setY(0) : null;
     const yawF = f && f.lengthSq() > 1e-6 ? Math.atan2(f.x, f.z) : 0;
-    this.mesh.rotation.y = (28 * Math.PI) / 180 - yawF;
+    this.baseYaw = (28 * Math.PI) / 180 - yawF;
+    this.mesh.rotation.y = this.baseYaw + this.yaw;
     this.inner.add(this.mesh);
     this.inner.position.y = -this.bottom;
     this.color = color;
@@ -60,6 +66,32 @@ export class GifMaker {
   }
 
   setMotion(id) { this.motion = motionById(id); this.fit(); }
+
+  /** Angle to look from: yaw (radians, turns the object) and elevation (degrees). */
+  setAngle(yaw, elev) {
+    this.yaw = yaw;
+    this.elev = Math.max(-15, Math.min(75, elev));
+    if (this.mesh) this.mesh.rotation.y = this.baseYaw + this.yaw;
+    this.fit();
+    this.onAngle?.(this.yaw, this.elev);
+  }
+
+  /** Drag the preview: sideways turns the object, up/down looks from higher or lower. */
+  bindDrag() {
+    let last = null;
+    const c = this.canvas;
+    c.style.touchAction = 'none';
+    c.addEventListener('pointerdown', (e) => { last = [e.clientX, e.clientY]; c.setPointerCapture?.(e.pointerId); });
+    c.addEventListener('pointermove', (e) => {
+      if (!last) return;
+      const dx = e.clientX - last[0], dy = e.clientY - last[1];
+      last = [e.clientX, e.clientY];
+      this.setAngle(this.yaw + dx * 0.012, this.elev + dy * 0.35);
+    });
+    const end = () => { last = null; };
+    c.addEventListener('pointerup', end);
+    c.addEventListener('pointercancel', end);
+  }
   setBackground(kind) { this.background = kind; }
   setDots(on) { this.dots = !!on; this.resize(); }
 
@@ -69,7 +101,7 @@ export class GifMaker {
    */
   fit() {
     if (!this.mesh) return;
-    const el = (14 * Math.PI) / 180;
+    const el = (this.elev * Math.PI) / 180;
     const right = new Vector3(1, 0, 0), up = new Vector3(0, Math.cos(el), -Math.sin(el));
     const back = new Vector3(0, Math.sin(el), Math.cos(el));
     const P = this.mesh.geometry.attributes.position.array;

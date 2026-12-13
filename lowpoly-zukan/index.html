@@ -69,6 +69,7 @@
     <div id="boxView" class="box-view" role="tabpanel" hidden>
       <canvas id="boxGl" aria-label="集めた物が入った箱。物をタップすると近くで見られます"></canvas>
       <p id="boxMsg" class="msg box-msg" hidden>ならべています…</p>
+      <p class="box-hint">ドラッグで箱を回せます</p>
       <div class="box-tools">
         <button id="boxTilt" class="btn btn-sm" type="button" aria-pressed="false">かたむけて遊ぶ</button>
         <button id="boxShake" class="btn btn-sm" type="button">ゆらす</button>
@@ -276,6 +277,15 @@
       <canvas id="gifCanvas" aria-label="GIFの見本"></canvas>
     </div>
     <div class="panel gif-panel">
+      <div class="field">
+        <div class="field-head"><span>見る角度</span><output id="gifAngleOut">ななめ前</output></div>
+        <p class="hint">見本を指でドラッグ：横で回す、たてで上から／下から。</p>
+        <div class="row angle-row">
+          <button id="gifAngleUp" class="btn btn-sm" type="button">上から</button>
+          <button id="gifAngleSide" class="btn btn-sm" type="button">真横</button>
+          <button id="gifAngleReset" class="btn btn-sm" type="button">もとに戻す</button>
+        </div>
+      </div>
       <div class="field">
         <div class="field-head"><span id="motionLabel">うごき</span><span id="motionNote" class="note-inline"></span></div>
         <div class="chips" role="radiogroup" aria-labelledby="motionLabel" id="ctlMotion"></div>

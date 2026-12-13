@@ -1,19 +1,21 @@
-// box.js — every collected object in one box, rolling around (BOX view).
-// Physics: cannon-es with a convex hull per object (vendor/extra.js, loaded on demand).
-// Tilt the iPhone and they roll that way; without the motion sensor the box
-// sways slowly by itself. Tap one and it hops up to the screen.
+// box.js — every collected object in one see-through cube (BOX view).
+// Drag to turn the cube and everything inside tumbles; tilt the iPhone and they
+// roll that way. Tap one and it hops up to the screen.
+// Physics runs in the cube's own frame (cannon-es, a convex hull per object):
+// turning the cube = turning gravity the other way, which stays stable however
+// fast you spin it.
 import {
   Scene, PerspectiveCamera, WebGLRenderer, Group, Mesh, PlaneGeometry, BoxGeometry, CircleGeometry,
   MeshBasicMaterial, MeshLambertMaterial, CanvasTexture, NearestFilter, RepeatWrapping, SRGBColorSpace,
-  Color, Vector2, Vector3, Raycaster,
+  Color, Vector2, Vector3, Quaternion, Raycaster,
 } from '../vendor/vendor.js';
 import { addLights, buildModelMesh, disposeMesh } from './viewer.js';
 
 const SIZE = 1.5;        // every object is scaled to about this across
 const G = 24;            // gravity, units/s²
-const WALL_H = 0.9;      // visible wall height
-const TILT_DEG = 32;     // camera tilt from straight down
+const TILT_DEG = 18;     // camera looks down a little
 const MAX_ITEMS = 40;
+const EDGE = 0.09;       // thickness of the cube's edges
 
 let X = null; // cannon-es + quickhull, loaded on first use
 
@@ -70,7 +72,13 @@ export class BoxView {
     this.focus = null;       // {obj, t0, from, to, ...} while an object is up front
     this.onSelect = null;    // (index) → show its card
     this.onRelease = null;
-    this.grav = new Vector3(0, -1, 0);     // unit direction the objects fall
+    this.grav = new Vector3(0, -1, 0);     // unit direction the objects fall (world)
+    this.cube = new Group();               // the see-through cube; its turn is `rot`
+    this.scene.add(this.cube);
+    this.rot = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), 0.5)
+      .premultiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), 0.25));
+    this.spinVel = new Vector2(0, 0);      // drag speed, for a little momentum
+    this.lastDrag = 0;
     this.sensorGrav = null;
     this.tiltOn = false;
     this.ray = new Raycaster();
@@ -118,11 +126,9 @@ export class BoxView {
     await BoxView.load();
     this.clear();
     list = list.slice(0, MAX_ITEMS);
-    // a tray shaped like the screen (seen at a slant, so a little deeper than tall)
-    const aspect = Math.max(0.4, Math.min(1.6, this.camera.aspect || 0.6));
-    const area = Math.max(20, list.length * 3.4);
-    this.W = Math.sqrt(area * aspect * 0.92);
-    this.D = area / this.W;
+    // a cube roomy enough that they can tumble
+    this.L = Math.max(3.4, Math.cbrt(list.length * 6.5));
+    this.W = this.D = this.L;
     this.buildWorld();
     for (let i = 0; i < list.length; i++) {
       this.addObject(list[i], i, list.length);
@@ -133,50 +139,43 @@ export class BoxView {
   }
 
   buildWorld() {
-    const { World, Body, Vec3, Box, Plane, Material, ContactMaterial } = X;
+    const { World, Body, Vec3, Plane, Material, ContactMaterial } = X;
     this.world = new World({ gravity: new Vec3(0, -G, 0), allowSleep: true });
     this.world.solver.iterations = 6;
     const mat = new Material('stuff');
-    this.world.addContactMaterial(new ContactMaterial(mat, mat, { friction: 0.32, restitution: 0.28 }));
+    this.world.addContactMaterial(new ContactMaterial(mat, mat, { friction: 0.32, restitution: 0.3 }));
     this.mat = mat;
-    const { W, D } = this;
-    const addStatic = (shape, x, y, z, rotX = 0) => {
-      const b = new Body({ mass: 0, shape, material: mat, position: new Vec3(x, y, z) });
-      if (rotX) b.quaternion.setFromEuler(rotX, 0, 0);
+    const h = this.L / 2;
+    // six walls facing inward (cube frame)
+    const walls = [
+      [[0, -h, 0], [-Math.PI / 2, 0, 0]], [[0, h, 0], [Math.PI / 2, 0, 0]],
+      [[-h, 0, 0], [0, Math.PI / 2, 0]], [[h, 0, 0], [0, -Math.PI / 2, 0]],
+      [[0, 0, -h], [0, 0, 0]], [[0, 0, h], [0, Math.PI, 0]],
+    ];
+    for (const [p, e] of walls) {
+      const b = new Body({ mass: 0, shape: new Plane(), material: mat, position: new Vec3(...p) });
+      b.quaternion.setFromEuler(...e);
       this.world.addBody(b);
-      return b;
-    };
-    addStatic(new Plane(), 0, 0, 0, -Math.PI / 2);                       // floor
-    addStatic(new Plane(), 0, 6, 0, Math.PI / 2);                        // lid (invisible)
-    const T = 2, H = 8;
-    addStatic(new Box(new Vec3(T, H, D / 2 + T)), -W / 2 - T, H, 0);     // walls
-    addStatic(new Box(new Vec3(T, H, D / 2 + T)), W / 2 + T, H, 0);
-    addStatic(new Box(new Vec3(W / 2 + T, H, T)), 0, H, -D / 2 - T);
-    addStatic(new Box(new Vec3(W / 2 + T, H, T)), 0, H, D / 2 + T);
+    }
 
-    // what you see: a pixel-checker floor and a low tray rim
-    const floorTex = checker('#41a6f6', '#3b8fe0', 8);
-    floorTex.repeat.set(W / 1.0, D / 1.0);
-    const floor = new Mesh(new PlaneGeometry(W, D), new MeshLambertMaterial({ map: floorTex }));
-    floor.rotation.x = -Math.PI / 2;
-    this.scene.add(floor);
-    this.statics.push(floor);
-    const wallMat = new MeshLambertMaterial({ color: 0x333c57 });
-    const rimMat = new MeshLambertMaterial({ color: 0xffcd75 });
-    const t = 0.28;
-    const wall = (w, d, x, z) => {
-      const m = new Mesh(new BoxGeometry(w, WALL_H, d), wallMat);
-      m.position.set(x, WALL_H / 2, z);
-      const rim = new Mesh(new BoxGeometry(w + 0.02, 0.08, d + 0.02), rimMat);
-      rim.position.set(x, WALL_H + 0.04, z);
-      this.scene.add(m, rim);
-      this.statics.push(m, rim);
-    };
-    wall(t, D + 2 * t, -W / 2 - t / 2, 0);
-    wall(t, D + 2 * t, W / 2 + t / 2, 0);
-    wall(W, t, 0, -D / 2 - t / 2);
-    wall(W, t, 0, D / 2 + t / 2);
-    this.shadowGeo = new CircleGeometry(0.5, 20);
+    // what you see: faint glass faces (only the far ones, from inside) and pixel-yellow edges
+    const glass = new Mesh(new BoxGeometry(this.L, this.L, this.L),
+      new MeshBasicMaterial({ color: 0xbfe6ff, transparent: true, opacity: 0.14, side: 1, depthWrite: false }));
+    glass.renderOrder = 0;
+    this.cube.add(glass);
+    this.statics.push(glass);
+    const edgeMat = new MeshLambertMaterial({ color: 0xffcd75, emissive: 0x6b4a10 });
+    const len = this.L + EDGE;
+    for (const a of [0, 1, 2]) for (const u of [-h, h]) for (const v of [-h, h]) {
+      const size = [EDGE, EDGE, EDGE];
+      size[a] = len;
+      const m = new Mesh(new BoxGeometry(...size), edgeMat);
+      const pos = [u, v];
+      pos.splice(a, 0, 0);
+      m.position.set(...pos);
+      this.cube.add(m);
+      this.statics.push(m);
+    }
   }
 
   addObject(entry, i, n) {
@@ -207,14 +206,12 @@ export class BoxView {
       const ext = [0, 1, 2].map((a) => Math.max(0.05, ...arr.map((p) => Math.abs(p[a]))));
       shape = new Box(new Vec3(...ext));
     }
-    // drop them in one after another, spread over the box
-    const cols = Math.max(1, Math.round(Math.sqrt(n * this.W / this.D)));
-    const col = i % cols, row = Math.floor(i / cols);
-    const x = ((col + 0.5) / cols - 0.5) * this.W * 0.8 + (Math.random() - 0.5) * 0.3;
-    const z = (((row + 0.5) / Math.ceil(n / cols)) - 0.5) * this.D * 0.8;
+    // start spread out through the cube, then they all fall together
+    const g = Math.max(1, Math.ceil(Math.cbrt(n)));
+    const cell = (k) => ((k + 0.5) / g - 0.5) * (this.L - SIZE) * 0.9;
     const body = new Body({
       mass: 1, shape, material: this.mat,
-      position: new Vec3(x, 1.4 + i * 0.35, z),
+      position: new Vec3(cell(i % g), cell(Math.floor(i / (g * g)) % g), cell(Math.floor(i / g) % g)),
       linearDamping: 0.08, angularDamping: 0.1,
       allowSleep: true, sleepSpeedLimit: 0.12, sleepTimeLimit: 0.8,
     });
@@ -224,27 +221,23 @@ export class BoxView {
     built.mesh.position.set(-c.x, -c.y, -c.z);
     group.add(built.mesh);
     this.scene.add(group);
-    const shadow = new Mesh(this.shadowGeo, new MeshBasicMaterial({ color: 0x1a1c2c, transparent: true, opacity: 0.3, depthWrite: false }));
-    shadow.rotation.x = -Math.PI / 2;
-    shadow.renderOrder = 1;
-    this.scene.add(shadow);
     built.mesh.userData.index = i;
-    this.objects.push({ index: i, group, mesh: built.mesh, textures: built.textures, body, shadow, size: SIZE * vary });
+    this.objects.push({ index: i, group, mesh: built.mesh, textures: built.textures, body, size: SIZE * vary });
   }
 
   clear() {
     this.release(true);
     for (const o of this.objects) {
-      this.scene.remove(o.group, o.shadow);
+      this.scene.remove(o.group);
       disposeMesh(o.mesh, o.textures);
-      o.shadow.material.dispose();
     }
+    const mats = new Set();
     for (const m of this.statics) {
-      this.scene.remove(m);
+      m.parent?.remove(m);
       m.geometry.dispose();
-      for (const mt of [].concat(m.material)) { mt.map?.dispose(); mt.dispose(); }
+      for (const mt of [].concat(m.material)) mats.add(mt);
     }
-    this.shadowGeo?.dispose();
+    for (const mt of mats) { mt.map?.dispose(); mt.dispose(); }
     this.objects = [];
     this.statics = [];
     this.world = null;
@@ -252,25 +245,14 @@ export class BoxView {
 
   fitCamera() {
     const tilt = (TILT_DEG * Math.PI) / 180;
-    const dir = new Vector3(0, Math.cos(tilt), Math.sin(tilt));
-    const target = new Vector3(0, 0, 0);
-    const corners = [];
-    for (const sx of [-1, 1]) for (const sz of [-1, 1]) for (const y of [0, WALL_H]) {
-      corners.push(new Vector3(sx * (this.W / 2 + 0.3), y, sz * (this.D / 2 + 0.3)));
-    }
-    let lo = 1, hi = 200;
-    for (let it = 0; it < 30; it++) {
-      const d = (lo + hi) / 2;
-      this.camera.position.copy(target).addScaledVector(dir, d);
-      this.camera.lookAt(target);
-      this.camera.updateMatrixWorld();
-      const fits = corners.every((p) => { const q = p.clone().project(this.camera); return Math.abs(q.x) < 0.97 && Math.abs(q.y) < 0.95; });
-      if (fits) hi = d; else lo = d;
-    }
-    this.camera.position.copy(target).addScaledVector(dir, hi);
-    this.camera.lookAt(target);
+    const R = (this.L / 2) * Math.sqrt(3) + EDGE;
+    const fov = (this.camera.fov * Math.PI) / 180;
+    const fit = Math.min(fov, 2 * Math.atan(Math.tan(fov / 2) * this.camera.aspect));
+    const d = (R / Math.sin(fit / 2)) * 0.93;
+    this.camera.position.set(0, d * Math.sin(tilt), d * Math.cos(tilt));
+    this.camera.lookAt(0, 0, 0);
     this.camera.near = 0.1;
-    this.camera.far = hi * 4;
+    this.camera.far = d * 4;
     this.camera.updateProjectionMatrix();
   }
 
@@ -301,28 +283,56 @@ export class BoxView {
     for (const o of this.objects) {
       if (this.focus?.obj === o) continue;
       o.body.wakeUp();
-      o.body.velocity.set((Math.random() - 0.5) * 6, 5 + Math.random() * 4, (Math.random() - 0.5) * 6);
+      const v = new Vector3((Math.random() - 0.5) * 6, 5 + Math.random() * 4, (Math.random() - 0.5) * 6).applyQuaternion(this.rot.clone().invert());
+      o.body.velocity.set(v.x, v.y, v.z);
       o.body.angularVelocity.set((Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12);
     }
   }
 
-  updateGravity(time) {
+  updateGravity(time, dt) {
     let g;
-    if (this.tiltOn && this.sensorGrav) g = this.sensorGrav;
-    else {
-      // no sensor: every few seconds the box tips a little another way, things roll
-      // over and settle (and go to sleep, which keeps the phone cool)
-      if (!this.sway || time > this.sway.until) {
-        const a = Math.random() * Math.PI * 2, m = 0.14 + Math.random() * 0.14;
-        this.sway = { x: m * Math.cos(a), z: m * Math.sin(a), until: time + 3 + Math.random() * 2 };
-      }
-      g = new Vector3(this.sway.x, -1, this.sway.z).normalize();
-    }
-    this.grav.lerp(g, 0.06).normalize();
-    this.world.gravity.set(this.grav.x * G, this.grav.y * G, this.grav.z * G);
-    if (!this.lastGrav || this.lastGrav.distanceTo(this.grav) > 0.015) {
-      this.lastGrav = this.grav.clone();
+    if (this.tiltOn && this.sensorGrav) g = new Vector3(this.sensorGrav.x, this.sensorGrav.y, this.sensorGrav.z);
+    else g = new Vector3(0, -1, 0);
+    this.grav.lerp(g, 0.2).normalize();
+    // left alone for a while: the cube turns slowly by itself so things keep tumbling
+    const idle = !this.dragging && time - this.lastDrag > 4;
+    if (idle && !this.focus) this.spinVel.set(0.12, 0.05);
+    else if (!this.dragging) this.spinVel.multiplyScalar(Math.pow(0.04, dt));
+    if (!this.dragging && this.spinVel.lengthSq() > 1e-6) this.turn(this.spinVel.x * dt, this.spinVel.y * dt);
+    // physics lives in the cube's frame: gravity turned the other way
+    const local = this.grav.clone().applyQuaternion(this.rot.clone().invert());
+    this.world.gravity.set(local.x * G, local.y * G, local.z * G);
+    if (!this.lastGrav || this.lastGrav.distanceTo(local) > 0.01) {
+      this.lastGrav = local;
       for (const o of this.objects) if (this.focus?.obj !== o) o.body.wakeUp();
+    }
+  }
+
+  /** Turn the cube: yaw around the screen's up axis, pitch around its right axis. */
+  turn(yaw, pitch) {
+    const up = new Vector3(0, 1, 0), right = new Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion);
+    const q = new Quaternion().setFromAxisAngle(up, yaw).multiply(new Quaternion().setFromAxisAngle(right, pitch));
+    this.rot.premultiply(q).normalize();
+  }
+
+  /**
+   * A quick flick also throws things against the walls: in the cube's frame
+   * the walls stand still, so the contents get the opposite turn's push.
+   */
+  fling(yaw, pitch, dt) {
+    const inv = this.rot.clone().invert();
+    const up = new Vector3(0, 1, 0), right = new Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion);
+    const w = up.multiplyScalar(yaw).addScaledVector(right, pitch).applyQuaternion(inv).multiplyScalar(0.35 / dt);
+    const r = new Vector3(), dv = new Vector3();
+    for (const o of this.objects) {
+      if (this.focus?.obj === o) continue;
+      const bd = o.body;
+      r.set(bd.position.x, bd.position.y, bd.position.z);
+      dv.crossVectors(w, r).multiplyScalar(-1);
+      bd.wakeUp();
+      bd.velocity.x += dv.x; bd.velocity.y += dv.y; bd.velocity.z += dv.z;
+      const sp = bd.velocity.length();
+      if (sp > 14) bd.velocity.scale(14 / sp, bd.velocity);
     }
   }
 
@@ -330,21 +340,39 @@ export class BoxView {
 
   bindPointer() {
     let down = null;
-    this.canvas.addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY, t: performance.now(), lastX: e.clientX }; });
-    this.canvas.addEventListener('pointermove', (e) => {
-      if (!down || !this.focus || this.focus.phase !== 'up') return;
-      this.focus.spin += (e.clientX - down.lastX) * 0.012;
-      down.lastX = e.clientX;
+    this.dragging = false;
+    this.canvas.addEventListener('pointerdown', (e) => {
+      down = { x: e.clientX, y: e.clientY, t: performance.now(), lx: e.clientX, ly: e.clientY, lt: performance.now() };
+      this.canvas.setPointerCapture?.(e.pointerId);
     });
-    this.canvas.addEventListener('pointerup', (e) => {
+    this.canvas.addEventListener('pointermove', (e) => {
+      if (!down) return;
+      const dx = e.clientX - down.lx, dy = e.clientY - down.ly;
+      const now = performance.now(), dt = Math.max(1, now - down.lt) / 1000;
+      down.lx = e.clientX; down.ly = e.clientY; down.lt = now;
+      if (this.focus) { if (this.focus.phase === 'up') this.focus.spin += dx * 0.012; return; }
+      if (!this.dragging && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 8) return;
+      this.dragging = true;
+      const k = 0.008, yaw = dx * k, pitch = dy * k;
+      this.turn(yaw, pitch);
+      this.fling(yaw, pitch, dt);
+      this.spinVel.set(yaw / dt, pitch / dt).clampLength(0, 6);
+      this.lastDrag = now / 1000;
+    });
+    const end = (e) => {
       if (!down) return;
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y), dt = performance.now() - down.t;
+      const wasDrag = this.dragging;
       down = null;
-      if (moved > 12 || dt > 500) return;
+      this.dragging = false;
+      this.lastDrag = performance.now() / 1000;
+      if (wasDrag || moved > 12 || dt > 500) return;
       const hit = this.pick(e.clientX, e.clientY);
       if (this.focus) { if (!hit || hit !== this.focus.obj) this.release(); return; }
       if (hit) this.select(hit);
-    });
+    };
+    this.canvas.addEventListener('pointerup', end);
+    this.canvas.addEventListener('pointercancel', (e) => { down = null; this.dragging = false; void e; });
   }
 
   pick(cx, cy) {
@@ -382,10 +410,12 @@ export class BoxView {
     this.dim.material.opacity = 0;
     if (this.world) {
       const o = f.obj;
-      o.body.position.set((Math.random() - 0.5) * this.W * 0.4, 3.2, (Math.random() - 0.5) * this.D * 0.3);
-      o.body.velocity.set(0, -2, 0);
+      const inv = this.rot.clone().invert();
+      const up = new Vector3(0, this.L * 0.25, 0).applyQuaternion(inv);
+      o.body.position.set(up.x, up.y, up.z);
+      o.body.velocity.set(0, 0, 0);
       o.body.angularVelocity.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
-      const q = o.group.quaternion;
+      const q = inv.multiply(o.group.quaternion);
       o.body.quaternion.set(q.x, q.y, q.z, q.w);
       this.world.addBody(o.body);
       o.body.wakeUp();
@@ -413,31 +443,28 @@ export class BoxView {
   stop() { this.running = false; }
 
   step(dt, time) {
-    this.updateGravity(time);
+    this.updateGravity(time, dt);
     this.world.step(1 / 60, dt, 3);
+    this.cube.quaternion.copy(this.rot);
+    const p = new Vector3(), q = new Quaternion(), lim = this.L;
     for (const o of this.objects) {
       if (this.focus?.obj === o) continue;
       const b = o.body;
-      if (b.position.y < -4 || Math.abs(b.position.x) > this.W || Math.abs(b.position.z) > this.D) {
-        b.position.set(0, 3, 0); b.velocity.set(0, 0, 0);
+      if (Math.abs(b.position.x) > lim || Math.abs(b.position.y) > lim || Math.abs(b.position.z) > lim) {
+        b.position.set(0, 0, 0); b.velocity.set(0, 0, 0);
       }
-      o.group.position.set(b.position.x, b.position.y, b.position.z);
-      o.group.quaternion.set(b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w);
-      const h = Math.max(0, b.position.y - o.size * 0.3);
-      o.shadow.position.set(b.position.x, 0.01, b.position.z);
-      o.shadow.scale.setScalar(o.size * 0.95 * Math.max(0.4, 1 - h * 0.18));
-      o.shadow.material.opacity = 0.3 * Math.max(0.2, 1 - h * 0.25);
-      o.shadow.visible = true;
+      p.set(b.position.x, b.position.y, b.position.z).applyQuaternion(this.rot);
+      q.set(b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w).premultiply(this.rot);
+      o.group.position.copy(p);
+      o.group.quaternion.copy(q);
     }
     const f = this.focus;
     if (f) {
       const o = f.obj, k = Math.min(1, (performance.now() - f.t0) / 520);
       o.group.position.lerpVectors(f.from, f.to, easeOutBack(k));
       f.spin += dt * 0.9;
-      // upright-ish and turning slowly, facing the camera
       o.group.quaternion.copy(f.q0).slerp(this.camera.quaternion, Math.min(1, k * 1.2));
       o.group.rotateY(f.spin);
-      o.shadow.visible = false;
       this.dim.material.opacity = 0.62 * Math.min(1, k * 1.6);
     }
   }
