@@ -1,0 +1,1127 @@
+// app.js — screens and flow of ローポリ図鑑.
+import * as R from './recon.js';
+import { resample, cleanMask, maskArea, maskBBox, packBits, unpackBits } from './mask.js';
+import { fillOutside, objectColor, pickBackground, nextBackground } from './paint.js';
+import { Camera } from './capture.js';
+import { loadSegmenter } from './segment.js';
+import { Viewer } from './viewer.js';
+import * as db from './db.js';
+import { MeshoptSimplifier } from '../vendor/vendor.js';
+
+const SLOTS = 8;          // shots around the object
+const SEG_SIDE = 512;     // silhouette / segmentation frame (longest side)
+const PHOTO_SIDE = 1024;  // stored photo (longest side)
+const LOOSE = [
+  { label: 'きっちり', tolerance: 0, dilate: 0.004 },
+  { label: 'ふつう', tolerance: 0, dilate: 0.012 },
+  { label: 'ゆるめ', tolerance: 1, dilate: 0.012 },
+  { label: 'かなりゆるめ', tolerance: 1, dilate: 0.03 },
+];
+const DEFAULTS = { faces: 300, loose: 1, tex: 128, pixel: false, dir: 'right', tilt: -15 };
+const STEEP = 50; // degrees of looking down that count as a shot from above
+
+const $ = (s) => document.querySelector(s);
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const pad = (n) => String(n).padStart(3, '0');
+const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+const titleOf = (it) => it.name || `No.${pad(it.no)}`;
+
+const state = { screen: 'home', items: [], index: 0, mode: 'draft', curYaw: null, curPitch: null };
+let session = null;
+let viewer = null;
+const camera = new Camera($('#video'));
+
+// ------------------------------------------------------------------ ui bits
+
+function show(id) {
+  for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id;
+  state.screen = id;
+  if (viewer) { if (id === 'viewer') viewer.start(); else viewer.stop(); }
+}
+
+let toastTimer = 0;
+function toast(msg, ms = 2800) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+function busy(text) {
+  if (text) { $('#busyText').textContent = text; $('#busy').hidden = false; }
+  else $('#busy').hidden = true;
+}
+
+function setRadio(group, value) {
+  for (const b of group.querySelectorAll('[role="radio"]')) {
+    b.setAttribute('aria-checked', String((b.dataset.v ?? b.dataset.mode) === String(value)));
+  }
+}
+
+function rangeFill(input) {
+  const p = ((input.value - input.min) / (input.max - input.min)) * 100;
+  input.style.setProperty('--fill', `${p}%`);
+}
+
+function ensureViewer() {
+  if (!viewer) {
+    viewer = new Viewer($('#gl'));
+    viewer.onAutoRotate = (on) => $('#vwSpin').setAttribute('aria-pressed', String(on));
+  }
+  return viewer;
+}
+
+// ---------------------------------------------------------- canvas helpers
+
+function canvasOf(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  return c;
+}
+
+function toBlob(canvas, type = 'image/png', quality) {
+  return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('画像を作れませんでした'))), type, quality));
+}
+
+function dataURLToBlob(url) {
+  const [head, b64] = url.split(',');
+  const bin = atob(b64), a = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+  return new Blob([a], { type: head.match(/:(.*?);/)[1] });
+}
+
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('画像を読み込めませんでした'));
+    img.src = src;
+  });
+}
+
+async function blobToCanvas(blob, maxSide = Infinity) {
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = await loadImage(url);
+    const k = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = canvasOf(Math.max(1, Math.round(img.naturalWidth * k)), Math.max(1, Math.round(img.naturalHeight * k)));
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    return c;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+const blobURLs = new Map();
+function urlOf(blob) {
+  if (!blob) return '';
+  let u = blobURLs.get(blob);
+  if (!u) { u = URL.createObjectURL(blob); blobURLs.set(blob, u); }
+  return u;
+}
+
+// ------------------------------------------------------------------ shots
+
+function newSession(kind) {
+  return {
+    kind, shots: [], yaw0: null, sensor: kind === 'camera', params: { ...DEFAULTS },
+    bg: null, itemId: null, model: null, images: null, used: [], views: [], viewsKey: '', front: null, refCanvas: null,
+  };
+}
+
+function makeShot(photo, ori) {
+  const k = Math.min(1, SEG_SIDE / Math.max(photo.width, photo.height));
+  return {
+    id: uid(), photo, ori,
+    basis: ori ? R.basisFromOrientation(ori.alpha, ori.beta, ori.gamma, ori.screen) : null,
+    rel: null,
+    fw: Math.max(16, Math.round(photo.width * k)),
+    fh: Math.max(16, Math.round(photo.height * k)),
+    seeds: [{ x: 0.5, y: 0.5, mode: 1 }], seedsDefault: true,
+    mask: null, maskVer: 0, use: true, status: 'wait',
+    tex: new Map(), ov: null, ovVer: -1, frameData: null, tile: null,
+  };
+}
+
+function frameData(shot) {
+  if (!shot.frameData) {
+    const c = canvasOf(shot.fw, shot.fh);
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(shot.photo, 0, 0, shot.fw, shot.fh);
+    shot.frameData = ctx.getImageData(0, 0, shot.fw, shot.fh);
+  }
+  return shot.frameData;
+}
+
+function overlayOf(shot) {
+  if (shot.ov && shot.ovVer === shot.maskVer) return shot.ov;
+  const c = canvasOf(shot.fw, shot.fh), ctx = c.getContext('2d');
+  const W = shot.fw, H = shot.fh;
+  const img = ctx.createImageData(W, H), d = img.data, m = shot.mask;
+  for (let i = 0; i < m.length; i++) {
+    const x = i % W, y = (i / W) | 0;
+    if (!m[i]) { d[4 * i + 3] = 130; continue; }
+    const edge = x === 0 || y === 0 || x === W - 1 || y === H - 1 || !m[i - 1] || !m[i + 1] || !m[i - W] || !m[i + W];
+    d[4 * i] = edge ? 255 : 0; d[4 * i + 1] = edge ? 212 : 49; d[4 * i + 2] = edge ? 61 : 216;
+    d[4 * i + 3] = edge ? 255 : 80;
+  }
+  ctx.putImageData(img, 0, 0);
+  shot.ov = c; shot.ovVer = shot.maskVer;
+  return c;
+}
+
+function drawShot(ctx, shot, w, h) {
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(shot.photo, 0, 0, w, h);
+  if (shot.mask) ctx.drawImage(overlayOf(shot), 0, 0, w, h);
+}
+
+// ------------------------------------------------------------------- home
+
+async function loadItems() {
+  for (const u of blobURLs.values()) URL.revokeObjectURL(u);
+  blobURLs.clear();
+  try { state.items = await db.allItems(); }
+  catch (e) { console.error(e); state.items = []; toast('図鑑を読み込めませんでした'); }
+  renderHome();
+}
+
+function renderHome() {
+  $('#count').textContent = `${state.items.length}体`;
+  $('#empty').hidden = state.items.length > 0;
+  const grid = $('#grid');
+  grid.replaceChildren();
+  state.items.forEach((it, i) => {
+    const li = document.createElement('li');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'tile';
+    b.style.background = it.bg;
+    b.setAttribute('aria-label', `${titleOf(it)}を見る`);
+    const img = document.createElement('img');
+    img.alt = '';
+    img.src = urlOf(it.thumb);
+    const no = document.createElement('span');
+    no.className = 'tile-no';
+    no.textContent = titleOf(it);
+    b.append(img, no);
+    b.addEventListener('click', () => openSaved(i));
+    li.append(b);
+    grid.append(li);
+  });
+}
+
+const nextNo = () => state.items.reduce((m, it) => Math.max(m, it.no || 0), 0) + 1;
+
+$('#btnShoot').addEventListener('click', openCapture);
+$('#pick').addEventListener('change', async (e) => {
+  const files = [...e.target.files].filter((f) => f.type.startsWith('image/') || /\.(jpe?g|png|heic|webp)$/i.test(f.name));
+  e.target.value = '';
+  if (files.length < 3) { toast('物のまわりを一周して撮った写真を、撮った順に3枚以上（8枚ほど）選んでください', 4200); return; }
+  busy('写真を読み込んでいます…');
+  const s = newSession('photos');
+  s.sensor = false;
+  try {
+    for (const f of files.slice(0, 24)) s.shots.push(makeShot(await blobToCanvas(f, PHOTO_SIDE), null));
+  } catch (err) {
+    busy(); toast(err.message || '写真を読み込めませんでした'); return;
+  }
+  busy();
+  session = s;
+  openReview();
+});
+
+// ---------------------------------------------------------------- capture
+
+let tickId = 0, lastShotAt = 0, autoShoot = true;
+const yawHist = [];
+let ring = null;
+
+const polar = (r, deg) => {
+  const a = (deg * Math.PI) / 180;
+  return [r * Math.sin(a), -r * Math.cos(a)];
+};
+const slotOf = (rel) => ((Math.round(rel / (360 / SLOTS)) % SLOTS) + SLOTS) % SLOTS;
+const isSteepShot = (s) => !!s.basis && R.pitchOf(s.basis) < -STEEP;
+
+function buildRing() {
+  const NS = 'http://www.w3.org/2000/svg', svg = $('#ring'), R0 = 56;
+  const slots = [];
+  for (let k = 0; k < SLOTS; k++) {
+    // the dot shows where you stand: you start at the bottom, walking right moves it right
+    const a = (k * 360) / SLOTS + 180;
+    const [x1, y1] = polar(R0, a - 16), [x2, y2] = polar(R0, a + 16);
+    const p = document.createElementNS(NS, 'path');
+    p.setAttribute('d', `M${x1.toFixed(2)} ${y1.toFixed(2)} A${R0} ${R0} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`);
+    p.setAttribute('class', 'slot');
+    svg.append(p);
+    slots.push(p);
+  }
+  const me = document.createElementNS(NS, 'circle');
+  me.setAttribute('r', '7');
+  me.setAttribute('class', 'me');
+  me.setAttribute('hidden', '');
+  svg.append(me);
+  ring = { slots, me };
+}
+
+function filledSlots() {
+  const set = new Set();
+  if (!session) return set;
+  if (session.sensor && session.yaw0 != null) {
+    for (const s of session.shots) if (s.rel != null && !isSteepShot(s)) set.add(slotOf(s.rel));
+  } else {
+    for (let i = 0; i < Math.min(SLOTS, session.shots.length); i++) set.add(slotOf((-i * 360) / SLOTS));
+  }
+  return set;
+}
+
+function drawRing() {
+  if (!ring) buildRing();
+  const filled = filledSlots();
+  let rel = null;
+  if (session?.sensor && session.yaw0 != null && state.curYaw != null) rel = R.wrapDeg(state.curYaw - session.yaw0);
+  const cur = rel == null ? -1 : slotOf(rel);
+  ring.slots.forEach((p, k) => {
+    p.classList.toggle('on', filled.has(k));
+    p.classList.toggle('next', k === cur && !filled.has(k));
+  });
+  if (rel == null) ring.me.setAttribute('hidden', '');
+  else {
+    const [x, y] = polar(56, rel + 180);
+    ring.me.removeAttribute('hidden');
+    ring.me.setAttribute('cx', x.toFixed(2));
+    ring.me.setAttribute('cy', y.toFixed(2));
+  }
+}
+
+function updateCaptureUI() {
+  const n = session.shots.length, filled = filledSlots().size;
+  const top = session.shots.some(isSteepShot);
+  $('#capCount').textContent = session.sensor ? `${filled} / ${SLOTS}${top ? ' ＋上' : ''}` : `${n}枚`;
+  $('#capUndo').disabled = n === 0;
+  $('#capDone').disabled = n < 3;
+  $('#capAuto').classList.toggle('invisible', !session.sensor);
+  let hint;
+  if (!n) hint = '物を真ん中の円に入れて、まず1枚撮ります';
+  else if (session.sensor) {
+    const looking = state.curPitch != null && state.curPitch < -STEEP;
+    hint = looking
+      ? (top ? '真上からの写真は撮れています' : 'このままシャッターを押すと、真上からの写真になります')
+      : filled >= SLOTS
+        ? (top ? '一周と真上、そろいました。「完了」を押してください' : '一周できました。真上から見下ろして1枚撮ると形が良くなります（なくてもOK）')
+        : autoShoot
+          ? '物を円に入れたまま横へ歩きます。黄色くない所で止まると自動で撮ります'
+          : '物を円に入れたまま横へ歩き、黄色くない所で撮ります';
+  } else {
+    hint = n >= SLOTS ? '撮れました。「完了」を押してください' : '物を円に入れたまま右へ回り込み、同じくらいの間隔で撮ります';
+  }
+  $('#capHint').textContent = hint;
+  drawRing();
+}
+
+function openCapture() {
+  session = newSession('camera');
+  autoShoot = true;
+  $('#capAuto').setAttribute('aria-pressed', 'true');
+  $('#capIntro').hidden = false;
+  $('#capStart').textContent = 'カメラとセンサーを許可して開始';
+  show('capture');
+  updateCaptureUI();
+}
+
+function stopCamera() {
+  camera.stop();
+  if (tickId) cancelAnimationFrame(tickId);
+  tickId = 0;
+  state.curYaw = null;
+  state.curPitch = null;
+  yawHist.length = 0;
+}
+
+function takeShot() {
+  const photo = camera.grab(PHOTO_SIDE);
+  if (!photo) { toast('カメラの準備ができていません'); return; }
+  const shot = makeShot(photo, camera.orientation());
+  if (shot.basis) {
+    const yaw = R.yawOf(shot.basis);
+    if (session.yaw0 == null) session.yaw0 = yaw;
+    shot.rel = R.wrapDeg(yaw - session.yaw0);
+  }
+  session.shots.push(shot);
+  lastShotAt = performance.now();
+  const f = $('#flash');
+  f.classList.remove('go');
+  void f.offsetWidth;
+  f.classList.add('go');
+  navigator.vibrate?.(25);
+  updateCaptureUI();
+}
+
+function maybeAutoShoot(yaw, now) {
+  if (now - lastShotAt < 1000) return;
+  if (state.curPitch != null && state.curPitch < -STEEP) return;
+  const step = 360 / SLOTS, rel = R.wrapDeg(yaw - session.yaw0), k = slotOf(rel);
+  if (filledSlots().has(k)) return;
+  if (Math.abs(R.wrapDeg(rel - k * step)) > 8) return;
+  if (!yawHist.length || now - yawHist[0][0] < 350) return;
+  let lo = 0, hi = 0;
+  for (const [, y] of yawHist) { const d = R.wrapDeg(y - yaw); if (d < lo) lo = d; if (d > hi) hi = d; }
+  if (hi - lo > 2.5) return;
+  takeShot();
+}
+
+function captureTick() {
+  tickId = 0;
+  if (state.screen !== 'capture' || !camera.stream) return;
+  const ori = camera.orientation();
+  if (ori) {
+    const basis = R.basisFromOrientation(ori.alpha, ori.beta, ori.gamma, ori.screen);
+    const yaw = R.yawOf(basis), now = performance.now();
+    const wasSteep = state.curPitch != null && state.curPitch < -STEEP;
+    state.curYaw = yaw;
+    state.curPitch = R.pitchOf(basis);
+    if (wasSteep !== state.curPitch < -STEEP) updateCaptureUI();
+    yawHist.push([now, yaw]);
+    while (yawHist.length > 2 && now - yawHist[0][0] > 450) yawHist.shift();
+    if (autoShoot && session.sensor && session.yaw0 != null) maybeAutoShoot(yaw, now);
+  } else { state.curYaw = null; state.curPitch = null; }
+  drawRing();
+  tickId = requestAnimationFrame(captureTick);
+}
+
+$('#capStart').addEventListener('click', async () => {
+  const btn = $('#capStart');
+  btn.disabled = true;
+  try {
+    await camera.start();
+  } catch (e) {
+    console.error(e);
+    btn.disabled = false;
+    toast(e?.name === 'NotAllowedError'
+      ? 'カメラが許可されていません。設定で許可するか、「写真から」を使ってください'
+      : 'カメラを起動できませんでした。「写真から」でも作れます', 4500);
+    return;
+  }
+  btn.disabled = false;
+  $('#capIntro').hidden = true;
+  if (session.yaw0 == null) session.sensor = camera.motion !== 'denied' && camera.motion !== 'unsupported';
+  updateCaptureUI();
+  setTimeout(() => {
+    if (state.screen === 'capture' && session && session.yaw0 == null && !camera.hasSensor()) {
+      session.sensor = false;
+      updateCaptureUI();
+    }
+  }, 1600);
+  if (!tickId) tickId = requestAnimationFrame(captureTick);
+});
+
+$('#capCancel').addEventListener('click', () => { stopCamera(); session = null; show('home'); });
+$('#capClose').addEventListener('click', () => {
+  if (session.shots.length && !confirm('撮った写真を消して戻りますか？')) return;
+  stopCamera();
+  session = null;
+  show('home');
+});
+$('#capUndo').addEventListener('click', () => {
+  session.shots.pop();
+  if (!session.shots.some((s) => s.basis)) session.yaw0 = null;
+  updateCaptureUI();
+});
+$('#capAuto').addEventListener('click', () => {
+  autoShoot = !autoShoot;
+  $('#capAuto').setAttribute('aria-pressed', String(autoShoot));
+  updateCaptureUI();
+});
+$('#shutter').addEventListener('click', takeShot);
+$('#capDone').addEventListener('click', () => {
+  stopCamera();
+  session.sensor = session.shots.length > 0 && session.shots.every((s) => s.basis);
+  openReview();
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || state.screen !== 'capture' || !camera.stream) return;
+  if (camera.stream.getVideoTracks().every((t) => t.readyState === 'ended')) {
+    stopCamera();
+    $('#capStart').textContent = 'カメラを再開';
+    $('#capIntro').hidden = false;
+  }
+});
+
+// ----------------------------------------------------------- segmentation
+
+let segRun = null;
+
+function setBanner(kind, text, spin = false, action = null) {
+  const b = $('#segStatus');
+  b.className = `banner ${kind}`;
+  b.replaceChildren();
+  if (spin) {
+    const s = document.createElement('span');
+    s.className = 'spinner';
+    s.setAttribute('aria-hidden', 'true');
+    b.append(s);
+  }
+  const box = document.createElement('div');
+  const p = document.createElement('p');
+  p.style.margin = '0';
+  p.textContent = text;
+  box.append(p);
+  if (action) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-outline btn-md';
+    btn.textContent = action.label;
+    btn.addEventListener('click', action.run);
+    box.append(btn);
+  }
+  b.append(box);
+}
+
+function runSegment(seg, shot) {
+  seg.setImage(frameData(shot), shot.id);
+  const out = seg.segment(shot.seeds);
+  const prob = resample(out.data, out.w, out.h, shot.fw, shot.fh);
+  shot.mask = cleanMask(prob, shot.fw, shot.fh, shot.seeds);
+  shot.maskVer++;
+  const a = maskArea(shot.mask), all = shot.fw * shot.fh;
+  shot.status = a > all * 0.003 && a < all * 0.95 ? 'ok' : 'fail';
+}
+
+async function segmentPending() {
+  const mine = session;
+  const pending = () => mine.shots.filter((s) => s.status === 'wait');
+  if (!pending().length) { summarize(); return; }
+  setBanner('info', '切り抜きAIを準備しています。初回だけ30MBほど読み込みます…', true);
+  let seg;
+  try {
+    seg = await loadSegmenter();
+  } catch (e) {
+    console.error(e);
+    setBanner('error', '切り抜きAIを読み込めませんでした。通信できる場所で、もう一度お試しください。', false,
+      { label: 'もう一度読み込む', run: () => { if (!segRun) segRun = segmentPending().finally(() => { segRun = null; }); } });
+    return;
+  }
+  let done = 0, list;
+  while (session === mine && (list = pending()).length) {
+    const shot = list[0];
+    setBanner('info', `切り抜いています… ${done + 1} / ${done + list.length}`, true);
+    await frame();
+    try { runSegment(seg, shot); } catch (e) { console.error(e); shot.status = 'fail'; }
+    done++;
+    refreshTile(shot);
+    updateBuild();
+  }
+  if (session === mine) summarize();
+}
+
+function summarize() {
+  if (!session) return;
+  const use = session.shots.filter((s) => s.use);
+  const ok = use.filter((s) => s.status === 'ok').length, bad = use.filter((s) => s.status === 'fail').length;
+  if (ok < 3) setBanner('error', `使える切り抜きが${ok}枚です。3枚以上必要です。写真をタップして直してください。`);
+  else if (bad) setBanner('error', `うまく切り抜けなかった写真が${bad}枚あります。タップして直すか、使わない設定にしてください。`);
+  else setBanner('success', `${ok}枚とも切り抜けました。青い部分が物になっていればOKです。`);
+  updateBuild();
+}
+
+function updateBuild() {
+  const ok = session.shots.filter((s) => s.use && s.status === 'ok').length;
+  $('#btnBuild').disabled = ok < 3;
+}
+
+// ----------------------------------------------------------------- review
+
+function openReview(from = 'start') {
+  state.reviewFrom = from;
+  show('review');
+  renderReview();
+  if (!segRun) segRun = segmentPending().finally(() => { segRun = null; });
+}
+
+function renderReview() {
+  const ul = $('#revGrid');
+  ul.replaceChildren();
+  session.shots.forEach((shot, i) => {
+    const li = document.createElement('li');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'rev-tile';
+    const cv = canvasOf(240, Math.round((240 * shot.fh) / shot.fw));
+    const badge = document.createElement('span');
+    const no = document.createElement('span');
+    no.className = 'rev-no';
+    no.textContent = String(i + 1);
+    b.append(cv, badge, no);
+    b.addEventListener('click', () => openEditor(i));
+    li.append(b);
+    ul.append(li);
+    shot.tile = { b, cv, badge };
+    refreshTile(shot);
+  });
+  updateBuild();
+}
+
+function refreshTile(shot) {
+  const t = shot.tile;
+  if (!t) return;
+  drawShot(t.cv.getContext('2d'), shot, t.cv.width, t.cv.height);
+  const [cls, txt] = !shot.use ? ['off', '使わない'] : shot.status === 'ok' ? ['ok', 'OK'] : shot.status === 'fail' ? ['fail', '要確認'] : ['', '切り抜き中'];
+  t.badge.className = `rev-badge ${cls}`;
+  t.badge.textContent = txt;
+  t.b.classList.toggle('off', !shot.use);
+  t.b.setAttribute('aria-label', `写真${session.shots.indexOf(shot) + 1}：${txt}。タップして直す`);
+}
+
+$('#revBack').addEventListener('click', () => {
+  if (state.reviewFrom === 'viewer' && session?.model) { openDraft(true); return; }
+  if (!confirm('撮った写真を消して図鑑に戻りますか？')) return;
+  session = null;
+  show('home');
+});
+$('#btnBuild').addEventListener('click', async () => {
+  busy('ローポリにしています…');
+  await frame();
+  try {
+    rebuild(false);
+  } catch (e) {
+    console.error(e);
+    busy();
+    toast(e.message || '作れませんでした', 4200);
+    return;
+  }
+  busy();
+  openDraft(false);
+});
+
+// ----------------------------------------------------------------- editor
+
+let edIndex = 0, edMode = 1;
+
+function openEditor(i) {
+  edIndex = i;
+  show('editor');
+  requestAnimationFrame(drawEditor);
+}
+
+function drawEditor() {
+  const shot = session?.shots[edIndex];
+  if (!shot || state.screen !== 'editor') return;
+  const stage = $('#edStage'), cv = $('#edCanvas');
+  const k = Math.min(stage.clientWidth / shot.fw, stage.clientHeight / shot.fh);
+  const cw = Math.max(1, Math.floor(shot.fw * k)), ch = Math.max(1, Math.floor(shot.fh * k));
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = Math.round(cw * dpr);
+  cv.height = Math.round(ch * dpr);
+  cv.style.width = `${cw}px`;
+  cv.style.height = `${ch}px`;
+  const ctx = cv.getContext('2d');
+  drawShot(ctx, shot, cv.width, cv.height);
+  for (const s of shot.seeds) {
+    const x = s.x * cv.width, y = s.y * cv.height, r = 10 * dpr;
+    ctx.lineWidth = 3 * dpr;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fillStyle = s.mode === 2 ? '#ec0000' : '#ffffff';
+    ctx.strokeStyle = s.mode === 2 ? '#ffffff' : '#0017c1';
+    ctx.fill();
+    ctx.stroke();
+    if (s.mode === 2) {
+      ctx.beginPath();
+      ctx.moveTo(x - r * 0.45, y - r * 0.45); ctx.lineTo(x + r * 0.45, y + r * 0.45);
+      ctx.moveTo(x + r * 0.45, y - r * 0.45); ctx.lineTo(x - r * 0.45, y + r * 0.45);
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+    }
+  }
+  if (!shot.use) {
+    ctx.fillStyle = 'rgba(0,0,0,.55)';
+    ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.fillStyle = '#fff';
+    ctx.font = `700 ${18 * dpr}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('この写真は使いません', cv.width / 2, cv.height / 2);
+  }
+  $('#edPos').textContent = `${edIndex + 1} / ${session.shots.length}`;
+  $('#edUse').textContent = shot.use ? '使わない' : '使う';
+  $('#edPrev').hidden = edIndex === 0;
+  $('#edNext').hidden = edIndex === session.shots.length - 1;
+}
+
+async function resegment(shot) {
+  let seg;
+  const slow = setTimeout(() => busy('切り抜きAIを準備しています…'), 250);
+  try { seg = await loadSegmenter(); }
+  catch { clearTimeout(slow); busy(); toast('切り抜きAIを読み込めませんでした'); return; }
+  clearTimeout(slow);
+  busy();
+  try { runSegment(seg, shot); } catch (e) { console.error(e); shot.status = 'fail'; }
+  drawEditor();
+  refreshTile(shot);
+}
+
+$('#edCanvas').addEventListener('click', (e) => {
+  const shot = session?.shots[edIndex];
+  if (!shot) return;
+  const r = e.currentTarget.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+  if (x < 0 || y < 0 || x > 1 || y > 1) return;
+  if (edMode === 1 && shot.seedsDefault) shot.seeds = [];
+  shot.seedsDefault = false;
+  shot.seeds.push({ x, y, mode: edMode });
+  shot.use = true;
+  resegment(shot);
+});
+$('.ed-tools .segmented').addEventListener('click', (e) => {
+  const b = e.target.closest('[role="radio"]');
+  if (!b) return;
+  edMode = Number(b.dataset.mode);
+  setRadio(e.currentTarget, edMode);
+});
+$('#edReset').addEventListener('click', () => {
+  const shot = session.shots[edIndex];
+  shot.seeds = [{ x: 0.5, y: 0.5, mode: 1 }];
+  shot.seedsDefault = true;
+  resegment(shot);
+});
+$('#edUse').addEventListener('click', () => {
+  const shot = session.shots[edIndex];
+  shot.use = !shot.use;
+  drawEditor();
+  refreshTile(shot);
+});
+$('#edPrev').addEventListener('click', () => { if (edIndex > 0) { edIndex--; drawEditor(); } });
+$('#edNext').addEventListener('click', () => { if (edIndex < session.shots.length - 1) { edIndex++; drawEditor(); } });
+const leaveEditor = () => { show('review'); summarize(); };
+$('#edBack').addEventListener('click', leaveEditor);
+$('#edDone').addEventListener('click', leaveEditor);
+window.addEventListener('resize', () => { if (state.screen === 'editor') drawEditor(); });
+
+// ------------------------------------------------------------------ build
+
+function currentViews() {
+  const used = session.shots.filter((s) => s.use && s.status === 'ok' && s.mask);
+  const key = `${used.map((s) => `${s.id}:${s.maskVer}`).join('|')}|${session.sensor}|${session.params.dir}|${session.params.tilt}`;
+  if (key !== session.viewsKey) {
+    const n = used.length, sign = session.params.dir === 'left' ? 1 : -1;
+    const pairs = used
+      .map((s, i) => [s, R.prepareView(s.mask, s.fw, s.fh, session.sensor ? s.basis : R.basisFromYaw((sign * i * 360) / n, session.params.tilt))])
+      .filter(([, v]) => v);
+    session.used = pairs.map((p) => p[0]);
+    session.views = pairs.map((p) => p[1]);
+    session.viewsKey = key;
+  }
+  return session.views;
+}
+
+/** Share of each texture pixel covered by the object, eased so mixed edge pixels fade out. */
+function coverage(mask, W, H, tw, th) {
+  const a = new Float32Array(tw * th), sx = W / tw, sy = H / th;
+  for (let y = 0; y < th; y++) {
+    const y0 = Math.floor(y * sy), y1 = Math.max(y0 + 1, Math.floor((y + 1) * sy));
+    for (let x = 0; x < tw; x++) {
+      const x0 = Math.floor(x * sx), x1 = Math.max(x0 + 1, Math.floor((x + 1) * sx));
+      let s = 0, n = 0;
+      for (let yy = y0; yy < y1 && yy < H; yy++) for (let xx = x0; xx < x1 && xx < W; xx++) { s += mask[yy * W + xx]; n++; }
+      const v = n ? s / n : 0;
+      a[y * tw + x] = v >= 0.999 ? 1 : Math.max(0, (v - 0.3) / 0.7);
+    }
+  }
+  return a;
+}
+
+function textureOf(shot, size) {
+  const key = `${size}:${shot.maskVer}`;
+  if (shot.tex.has(key)) return shot.tex.get(key);
+  const k = size / Math.max(shot.fw, shot.fh);
+  const tw = Math.max(8, Math.round(shot.fw * k)), th = Math.max(8, Math.round(shot.fh * k));
+  const c = canvasOf(tw, th), ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(shot.photo, 0, 0, tw, th);
+  const img = ctx.getImageData(0, 0, tw, th);
+  fillOutside(img.data, coverage(shot.mask, shot.fw, shot.fh, tw, th), tw, th);
+  ctx.putImageData(img, 0, 0);
+  for (const old of [...shot.tex.keys()]) if (!old.endsWith(`:${shot.maskVer}`)) shot.tex.delete(old);
+  shot.tex.set(key, c);
+  return c;
+}
+
+function refThumb(shot) {
+  const c = canvasOf(240, 240), ctx = c.getContext('2d');
+  ctx.fillStyle = '#e6e6e6';
+  ctx.fillRect(0, 0, 240, 240);
+  const bb = maskBBox(shot.mask, shot.fw, shot.fh);
+  const k = shot.photo.width / shot.fw;
+  if (!bb) { ctx.drawImage(shot.photo, 0, 0, 240, 240); return c; }
+  const cx = ((bb.x0 + bb.x1) / 2) * k, cy = ((bb.y0 + bb.y1) / 2) * k;
+  const side = Math.max(bb.x1 - bb.x0, bb.y1 - bb.y0) * k * 1.3;
+  const sx = cx - side / 2, sy = cy - side / 2;
+  // clip the source rectangle to the photo (some browsers refuse out-of-range sources)
+  const x0 = Math.max(0, sx), y0 = Math.max(0, sy);
+  const x1 = Math.min(shot.photo.width, sx + side), y1 = Math.min(shot.photo.height, sy + side);
+  const s = 240 / side;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(shot.photo, x0, y0, x1 - x0, y1 - y0, (x0 - sx) * s, (y0 - sy) * s, (x1 - x0) * s, (y1 - y0) * s);
+  return c;
+}
+
+function rebuild(keepView = true) {
+  const views = currentViews();
+  if (views.length < 3) throw new Error('使える写真が3枚以上必要です');
+  const p = session.params, L = LOOSE[p.loose];
+  const model = R.buildModel(views, MeshoptSimplifier, { faces: p.faces, tolerance: L.tolerance, dilate: L.dilate });
+  const map = new Map(), images = [];
+  for (const g of model.groups) {
+    if (!map.has(g.view)) { map.set(g.view, images.length); images.push(textureOf(session.used[g.view], p.tex)); }
+    g.tex = map.get(g.view);
+  }
+  session.model = model;
+  session.images = images;
+  const first = session.used[0];
+  if (!session.bg) {
+    const fd = frameData(first);
+    session.bg = pickBackground(objectColor(fd.data, first.mask, first.fw, first.fh), session.shots.length + first.fw);
+  }
+  const f = views[0].basis.f;
+  session.front = [-f[0], -f[1], -f[2]];
+  session.refCanvas = refThumb(first);
+  const v = ensureViewer();
+  v.setModel(model, images, { front: session.front, keepView });
+  v.setBackground(session.bg);
+  v.setPixel(p.pixel);
+  $('#refImg').src = session.refCanvas.toDataURL('image/jpeg', 0.85);
+}
+
+// ----------------------------------------------------------------- viewer
+
+function setPanel() {
+  const draft = state.mode === 'draft';
+  $('#draftPanel').hidden = !draft;
+  $('#draftBar').hidden = !draft;
+  $('#savedPanel').hidden = draft;
+  $('#pill').hidden = draft;
+  $('#itemPrev').hidden = draft || state.index <= 0;
+  $('#itemNext').hidden = draft || state.index >= state.items.length - 1;
+  if (draft) {
+    $('#vwTitle').textContent = session?.itemId ? '調整' : 'できあがり';
+    $('#btnSave').textContent = session?.itemId ? '上書き保存' : '図鑑に入れる';
+  } else {
+    const it = state.items[state.index];
+    $('#vwTitle').textContent = it ? titleOf(it) : '';
+  }
+}
+
+function syncControls() {
+  const p = session.params;
+  const faces = $('#ctlFaces'), loose = $('#ctlLoose');
+  faces.value = p.faces;
+  $('#ctlFacesOut').textContent = String(p.faces);
+  loose.value = p.loose;
+  $('#ctlLooseOut').textContent = LOOSE[p.loose].label;
+  rangeFill(faces);
+  rangeFill(loose);
+  setRadio($('#ctlTex'), p.tex);
+  setRadio($('#ctlDir'), p.dir);
+  setRadio($('#ctlTilt'), p.tilt);
+  $('#noSensor').hidden = session.sensor;
+  $('#ctlPixel').checked = p.pixel;
+}
+
+function openDraft(keep) {
+  state.mode = 'draft';
+  show('viewer');
+  setPanel();
+  syncControls();
+  if (keep && session?.model) {
+    viewer.setBackground(session.bg);
+    $('#refImg').src = session.refCanvas.toDataURL('image/jpeg', 0.85);
+  }
+  viewer.resize();
+  viewer.setAutoRotate(true);
+}
+
+let rebuildTimer = 0;
+function scheduleRebuild() {
+  clearTimeout(rebuildTimer);
+  $('#vwBusy').hidden = false;
+  rebuildTimer = setTimeout(async () => {
+    await frame();
+    try { rebuild(true); } catch (e) { console.error(e); toast(e.message || '作り直せませんでした'); }
+    $('#vwBusy').hidden = true;
+  }, 180);
+}
+
+$('#ctlFaces').addEventListener('input', (e) => {
+  session.params.faces = Number(e.target.value);
+  $('#ctlFacesOut').textContent = e.target.value;
+  rangeFill(e.target);
+  scheduleRebuild();
+});
+$('#ctlLoose').addEventListener('input', (e) => {
+  session.params.loose = Number(e.target.value);
+  $('#ctlLooseOut').textContent = LOOSE[session.params.loose].label;
+  rangeFill(e.target);
+  scheduleRebuild();
+});
+$('#ctlTex').addEventListener('click', (e) => {
+  const b = e.target.closest('[role="radio"]');
+  if (!b) return;
+  session.params.tex = Number(b.dataset.v);
+  setRadio(e.currentTarget, session.params.tex);
+  scheduleRebuild();
+});
+$('#ctlDir').addEventListener('click', (e) => {
+  const b = e.target.closest('[role="radio"]');
+  if (!b) return;
+  session.params.dir = b.dataset.v;
+  setRadio(e.currentTarget, session.params.dir);
+  scheduleRebuild();
+});
+$('#ctlTilt').addEventListener('click', (e) => {
+  const b = e.target.closest('[role="radio"]');
+  if (!b) return;
+  session.params.tilt = Number(b.dataset.v);
+  setRadio(e.currentTarget, session.params.tilt);
+  scheduleRebuild();
+});
+$('#ctlPixel').addEventListener('change', (e) => {
+  session.params.pixel = e.target.checked;
+  viewer.setPixel(session.params.pixel);
+});
+$('#btnBg').addEventListener('click', () => {
+  session.bg = nextBackground(session.bg);
+  viewer.setBackground(session.bg);
+});
+$('#btnRecut').addEventListener('click', () => openReview('viewer'));
+$('#btnSave').addEventListener('click', saveDraft);
+$('#vwSpin').addEventListener('click', () => viewer.setAutoRotate(!viewer.controls.autoRotate));
+$('#vwBack').addEventListener('click', () => {
+  if (state.mode === 'saved') { show('home'); return; }
+  if (session?.itemId) {
+    const i = state.items.findIndex((it) => it.id === session.itemId);
+    if (!confirm('調整した内容を保存せずに戻りますか？')) return;
+    session = null;
+    openSaved(Math.max(0, i));
+    return;
+  }
+  if (!confirm('図鑑に入れずに戻りますか？撮った写真とローポリは消えます。')) return;
+  session = null;
+  show('home');
+});
+
+async function saveDraft() {
+  if (!session?.model) return;
+  busy('図鑑に入れています…');
+  await frame();
+  try {
+    const m = session.model;
+    const prev = session.itemId ? state.items.find((it) => it.id === session.itemId) : null;
+    const id = prev?.id || uid();
+    const textures = await Promise.all(session.images.map((c) => toBlob(c, 'image/png')));
+    const thumb = dataURLToBlob(viewer.snapshotFront(session.front, 360));
+    const refThumbBlob = await toBlob(session.refCanvas, 'image/jpeg', 0.85);
+    const item = {
+      id,
+      no: prev?.no ?? nextNo(),
+      name: prev?.name ?? '',
+      createdAt: prev?.createdAt ?? Date.now(),
+      updatedAt: Date.now(),
+      bg: session.bg,
+      params: { ...session.params },
+      front: session.front,
+      triangles: m.triangles,
+      shots: session.used.length,
+      model: { positions: m.positions, uvs: m.uvs, groups: m.groups.map((g) => ({ start: g.start, count: g.count, tex: g.tex })) },
+      textures, thumb, refThumb: refThumbBlob,
+    };
+    const shots = [];
+    for (const s of session.used) {
+      shots.push({ photo: await toBlob(s.photo, 'image/jpeg', 0.86), fw: s.fw, fh: s.fh, bits: packBits(s.mask), seeds: s.seeds, ori: s.ori, basis: s.basis });
+    }
+    await db.putItem(item);
+    await db.putSource({ id, sensor: session.sensor, shots });
+    navigator.storage?.persist?.().catch(() => {});
+    session = null;
+    await loadItems();
+    busy();
+    toast(prev ? '上書き保存しました' : `図鑑に入れました（No.${pad(item.no)}）`);
+    openSaved(state.items.findIndex((x) => x.id === id));
+  } catch (e) {
+    console.error(e);
+    busy();
+    toast('保存できませんでした。iPhoneの空き容量を確認してください', 4200);
+  }
+}
+
+// ------------------------------------------------------------ saved items
+
+const imageCache = new Map();
+function imagesOf(it) {
+  const key = `${it.id}:${it.updatedAt}`;
+  if (!imageCache.has(key)) imageCache.set(key, Promise.all(it.textures.map((b) => blobToCanvas(b))));
+  return imageCache.get(key);
+}
+
+let glb = null; // {id, updatedAt, file} prepared ahead so sharing stays inside the tap
+
+async function openSaved(i) {
+  if (!state.items.length) { show('home'); return; }
+  state.index = Math.max(0, Math.min(state.items.length - 1, i));
+  state.mode = 'saved';
+  const it = state.items[state.index];
+  ensureViewer();
+  show('viewer');
+  setPanel();
+  $('#pill').textContent = `${state.index + 1}/${state.items.length}`;
+  $('#refImg').src = urlOf(it.refThumb);
+  const date = new Date(it.createdAt).toLocaleDateString('ja-JP');
+  $('#savedMeta').textContent = `${date} 採集 ・ ${it.triangles}ポリゴン ・ 写真${it.shots}枚`;
+  try {
+    const images = await imagesOf(it);
+    if (state.items[state.index] !== it || state.mode !== 'saved') return;
+    viewer.resize();
+    viewer.setModel(it.model, images, { front: it.front });
+    viewer.setBackground(it.bg);
+    viewer.setPixel(!!it.params?.pixel);
+    viewer.setAutoRotate(true);
+    glb = null;
+    setTimeout(() => prepareGLB(it), 300);
+  } catch (e) {
+    console.error(e);
+    toast('この物を表示できませんでした');
+  }
+}
+
+async function prepareGLB(it) {
+  if (state.items[state.index] !== it || state.mode !== 'saved') return;
+  try {
+    const blob = await viewer.exportGLB();
+    const name = `${titleOf(it).replace(/[\\/:*?"<>|\s]+/g, '_')}.glb`;
+    glb = { id: it.id, updatedAt: it.updatedAt, file: new File([blob], name, { type: 'model/gltf-binary' }) };
+  } catch (e) { console.warn(e); }
+}
+
+async function shareGLB() {
+  const it = state.items[state.index];
+  if (!glb || glb.id !== it.id || glb.updatedAt !== it.updatedAt) {
+    await prepareGLB(it);
+    if (!glb) { toast('書き出せませんでした'); return; }
+  }
+  const file = glb.file;
+  try {
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file], title: titleOf(it) });
+      return;
+    }
+  } catch (e) {
+    if (e.name === 'AbortError') return;
+    if (e.name === 'NotAllowedError') { toast('準備できました。もう一度押すと共有できます'); return; }
+    console.warn(e);
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = file.name;
+  document.body.append(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+}
+
+async function saveItemQuietly(it) {
+  it.updatedAt = Date.now();
+  await db.putItem(it);
+  renderHome();
+}
+
+$('#itemPrev').addEventListener('click', () => openSaved(state.index - 1));
+$('#itemNext').addEventListener('click', () => openSaved(state.index + 1));
+$('#btnBg2').addEventListener('click', async () => {
+  const it = state.items[state.index];
+  it.bg = nextBackground(it.bg);
+  viewer.setBackground(it.bg);
+  it.thumb = dataURLToBlob(viewer.snapshotFront(it.front, 360));
+  const images = await imagesOf(it);
+  await saveItemQuietly(it);
+  imageCache.set(`${it.id}:${it.updatedAt}`, Promise.resolve(images));
+});
+$('#btnRename').addEventListener('click', async () => {
+  const it = state.items[state.index];
+  const name = prompt('名前をつけます（空にすると番号に戻ります）', it.name || '');
+  if (name == null) return;
+  it.name = name.trim().slice(0, 40);
+  const images = await imagesOf(it);
+  await saveItemQuietly(it);
+  imageCache.set(`${it.id}:${it.updatedAt}`, Promise.resolve(images));
+  setPanel();
+  glb = null;
+});
+$('#btnDelete').addEventListener('click', async () => {
+  const it = state.items[state.index];
+  if (!confirm(`「${titleOf(it)}」を図鑑から消しますか？元の写真も消えます。`)) return;
+  await db.removeItem(it.id);
+  await loadItems();
+  if (state.items.length) openSaved(Math.min(state.index, state.items.length - 1));
+  else show('home');
+  toast('消しました');
+});
+$('#btnExport').addEventListener('click', shareGLB);
+$('#btnAdjust').addEventListener('click', async () => {
+  const it = state.items[state.index];
+  busy('元の写真を読み込んでいます…');
+  try {
+    const src = await db.getSource(it.id);
+    if (!src) throw new Error('元の写真が残っていません');
+    const s = newSession(src.sensor ? 'camera' : 'photos');
+    s.itemId = it.id;
+    s.sensor = !!src.sensor;
+    s.params = { ...DEFAULTS, ...it.params };
+    s.bg = it.bg;
+    for (const r of src.shots) {
+      const shot = makeShot(await blobToCanvas(r.photo), r.ori);
+      shot.basis = r.basis;
+      shot.fw = r.fw;
+      shot.fh = r.fh;
+      shot.mask = unpackBits(r.bits, r.fw * r.fh);
+      shot.maskVer = 1;
+      shot.seeds = r.seeds;
+      shot.seedsDefault = false;
+      shot.status = 'ok';
+      s.shots.push(shot);
+    }
+    session = s;
+    state.mode = 'draft';
+    setPanel();
+    syncControls();
+    rebuild(true);
+    busy();
+  } catch (e) {
+    console.error(e);
+    busy();
+    toast(e.message || '調整を始められませんでした');
+  }
+});
+
+// ------------------------------------------------------------------- start
+
+for (const r of document.querySelectorAll('input[type="range"]')) rangeFill(r);
+buildRing();
+await MeshoptSimplifier.ready;
+await loadItems();
+show('home');
+
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('service worker', e));
+}
+
+// test hooks (harmless in production)
+window.__lpz = {
+  get session() { return session; },
+  get viewer() { return viewer; },
+  camera,
+  set session(s) { session = s; },
+  state, newSession, makeShot, openReview, rebuild, openDraft, loadItems, openSaved,
+};
