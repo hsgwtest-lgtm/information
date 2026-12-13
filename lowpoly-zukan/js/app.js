@@ -385,6 +385,10 @@ function captureTick() {
     const wasSteep = state.curPitch != null && state.curPitch < -STEEP;
     state.curYaw = yaw;
     state.curPitch = R.pitchOf(basis);
+    if (debugOn() && session && now - (session.oriLogAt || 0) > 100) {
+      session.oriLogAt = now;
+      (session.oriLog ||= []).push([Math.round(now), ori.alpha, ori.beta, ori.gamma, ori.screen]);
+    }
     if (wasSteep !== state.curPitch < -STEEP) updateCaptureUI();
     yawHist.push([now, yaw]);
     while (yawHist.length > 2 && now - yawHist[0][0] > 450) yawHist.shift();
@@ -409,6 +413,10 @@ $('#capStart').addEventListener('click', async () => {
   }
   btn.disabled = false;
   $('#capIntro').hidden = true;
+  try {
+    const t = camera.stream?.getVideoTracks()[0];
+    session.camInfo = { label: t?.label || '', settings: t?.getSettings?.() || null, video: [camera.video.videoWidth, camera.video.videoHeight] };
+  } catch (e) { console.warn(e); }
   if (session.yaw0 == null) session.sensor = camera.motion !== 'denied' && camera.motion !== 'unsupported';
   updateCaptureUI();
   setTimeout(() => {
@@ -1122,11 +1130,154 @@ $('#btnAdjust').addEventListener('click', async () => {
   }
 });
 
+// ------------------------------------------------------------------ debug
+
+function debugOn() {
+  try { return localStorage.getItem('lpz-debug') === '1'; } catch { return false; }
+}
+
+function updateDebugUI() {
+  const on = debugOn();
+  for (const el of document.querySelectorAll('.debug-only')) el.hidden = !on;
+  $('#appVersion').textContent = `ver ${window.APP_VERSION || '?'}${on ? '（デバッグ）' : ''}`;
+}
+
+function blobToDataURL(blob) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(fr.result);
+    fr.onerror = () => reject(fr.error);
+    fr.readAsDataURL(blob);
+  });
+}
+
+function maskToDataURL(mask, w, h) {
+  const c = canvasOf(w, h), ctx = c.getContext('2d'), img = ctx.createImageData(w, h);
+  for (let i = 0; i < w * h; i++) {
+    const v = mask[i] ? 255 : 0;
+    img.data[4 * i] = v; img.data[4 * i + 1] = v; img.data[4 * i + 2] = v; img.data[4 * i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  return c.toDataURL('image/png');
+}
+
+function deviceInfo() {
+  return {
+    ua: navigator.userAgent,
+    dpr: window.devicePixelRatio,
+    screen: [screen.width, screen.height],
+    viewport: [innerWidth, innerHeight],
+    standalone: matchMedia('(display-mode: standalone)').matches,
+  };
+}
+
+const stamp = () => new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-');
+
+/** Everything needed to rerun the pipeline elsewhere: photos, cut-outs, sensor readings. */
+async function debugFromSession(s) {
+  const shots = [];
+  for (const sh of s.shots) {
+    shots.push({
+      id: sh.id,
+      photo: await blobToDataURL(await toBlob(sh.photo, 'image/jpeg', 0.92)),
+      photoSize: [sh.photo.width, sh.photo.height],
+      frame: [sh.fw, sh.fh],
+      ori: sh.ori, basis: sh.basis, rel: sh.rel,
+      seeds: sh.seeds, use: sh.use, status: sh.status, diag: sh.diag || null,
+      mask: sh.mask ? maskToDataURL(sh.mask, sh.fw, sh.fh) : null,
+    });
+  }
+  return {
+    app: 'lowpoly-zukan', version: window.APP_VERSION, createdAt: new Date().toISOString(), device: deviceInfo(),
+    session: { kind: s.kind, sensor: s.sensor, yaw0: s.yaw0, params: s.params, bg: s.bg, camInfo: s.camInfo || null, itemId: s.itemId },
+    shots, oriLog: s.oriLog || [],
+  };
+}
+
+async function debugFromItem(it) {
+  const src = await db.getSource(it.id);
+  if (!src) throw new Error('元の写真が残っていません');
+  const shots = [];
+  for (const r of src.shots) {
+    shots.push({
+      photo: await blobToDataURL(r.photo), frame: [r.fw, r.fh],
+      ori: r.ori, basis: r.basis, seeds: r.seeds, use: true, status: 'ok',
+      mask: maskToDataURL(unpackBits(r.bits, r.fw * r.fh), r.fw, r.fh),
+    });
+  }
+  return {
+    app: 'lowpoly-zukan', version: window.APP_VERSION, createdAt: new Date().toISOString(), device: deviceInfo(),
+    session: { kind: src.sensor ? 'camera' : 'photos', sensor: !!src.sensor, params: it.params, bg: it.bg, item: { no: it.no, name: it.name, triangles: it.triangles, createdAt: it.createdAt } },
+    shots, oriLog: [],
+  };
+}
+
+let dbgFile = null; // prepared ahead so the share sheet opens inside a tap
+
+async function shareFile(file) {
+  try {
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file], title: file.name });
+      return true;
+    }
+  } catch (e) {
+    if (e.name === 'AbortError') return true;
+    if (e.name === 'NotAllowedError') { toast('準備できました。もう一度押すと共有できます'); return false; }
+    console.warn(e);
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = file.name;
+  document.body.append(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 3000);
+  return true;
+}
+
+async function exportDebug(make, key) {
+  if (dbgFile && dbgFile.key === key) {
+    if (await shareFile(dbgFile.file)) dbgFile = null;
+    return;
+  }
+  busy('調整用データを作っています…');
+  try {
+    const data = await make();
+    const file = new File([JSON.stringify(data)], `lowpoly-debug-${stamp()}.json`, { type: 'application/json' });
+    dbgFile = { key, file };
+    busy();
+    if (await shareFile(file)) dbgFile = null;
+  } catch (e) {
+    console.error(e);
+    busy();
+    toast(`書き出せませんでした（${e?.message || e}）`, 5000);
+  }
+}
+
+$('#dbgReview').addEventListener('click', () => session && exportDebug(() => debugFromSession(session), `s:${session.shots.length}:${session.shots.map((s) => s.maskVer).join('')}`));
+$('#dbgDraft').addEventListener('click', () => session && exportDebug(() => debugFromSession(session), `s:${session.shots.length}:${session.shots.map((s) => s.maskVer).join('')}`));
+$('#dbgSaved').addEventListener('click', () => {
+  const it = state.items[state.index];
+  if (it) exportDebug(() => debugFromItem(it), `i:${it.id}:${it.updatedAt}`);
+});
+
 // ------------------------------------------------------------------- start
 
 for (const r of document.querySelectorAll('input[type="range"]')) rangeFill(r);
 buildRing();
-$('#appVersion').textContent = `ver ${window.APP_VERSION || '?'}`;
+updateDebugUI();
+let verTaps = [];
+$('#appVersion').addEventListener('click', () => {
+  const now = Date.now();
+  verTaps = verTaps.filter((t) => now - t < 3000);
+  verTaps.push(now);
+  if (verTaps.length >= 5) {
+    verTaps = [];
+    const on = !debugOn();
+    try { localStorage.setItem('lpz-debug', on ? '1' : '0'); } catch {}
+    updateDebugUI();
+    toast(on ? 'デバッグモードをオンにしました' : 'デバッグモードをオフにしました');
+  }
+});
 await MeshoptSimplifier.ready;
 await loadItems();
 show('home');

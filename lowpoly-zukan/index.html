@@ -60,7 +60,7 @@
         <p class="note">写真も3Dも、このiPhoneの中だけで処理・保存します。</p>
       </div>
       <ul id="grid" class="grid" aria-label="採集した物"></ul>
-      <p id="appVersion" class="app-version"></p>
+      <button id="appVersion" class="app-version" type="button" aria-label="バージョン（5回タップでデバッグモード切り替え）"></button>
     </main>
     <div class="actionbar">
       <button id="btnShoot" class="btn btn-solid btn-lg grow" type="button"><svg class="ico" aria-hidden="true"><use href="#i-camera"/></svg>撮って採集</button>
@@ -115,6 +115,7 @@
       <div id="segStatus" class="banner" role="status"></div>
       <p class="lead">青く塗られた部分が「物」として使われます。ずれている写真はタップして直せます。</p>
       <ul id="revGrid" class="rev-grid"></ul>
+      <button id="dbgReview" class="btn btn-outline btn-md wide debug-only dbg-btn" type="button" hidden>調整用データを書き出す（デバッグ）</button>
     </main>
     <div class="actionbar">
       <button id="btnBuild" class="btn btn-solid btn-lg grow" type="button" disabled>ローポリにする</button>
@@ -207,6 +208,7 @@
           <label class="check"><input id="ctlPixel" type="checkbox"><span>模様をドットで表示</span></label>
           <button id="btnRecut" class="btn btn-text btn-md" type="button"><svg class="ico" aria-hidden="true"><use href="#i-scissors"/></svg>切り抜きを直す</button>
         </details>
+        <button id="dbgDraft" class="btn btn-outline btn-md wide debug-only dbg-btn" type="button" hidden>調整用データを書き出す（デバッグ）</button>
       </div>
       <div id="savedPanel" hidden>
         <p id="savedMeta" class="meta"></p>
@@ -217,6 +219,7 @@
           <button id="btnRename" class="btn btn-outline btn-md" type="button"><svg class="ico" aria-hidden="true"><use href="#i-pen"/></svg>名前</button>
         </div>
         <button id="btnDelete" class="btn btn-text btn-md danger" type="button"><svg class="ico" aria-hidden="true"><use href="#i-trash"/></svg>図鑑から消す</button>
+        <button id="dbgSaved" class="btn btn-outline btn-md wide debug-only dbg-btn" type="button" hidden>調整用データを書き出す（デバッグ）</button>
       </div>
     </div>
     <div class="actionbar" id="draftBar">
