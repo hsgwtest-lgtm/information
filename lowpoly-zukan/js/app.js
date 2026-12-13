@@ -1,6 +1,6 @@
 // app.js — screens and flow of ローポリ図鑑.
 import * as R from './recon.js';
-import { resample, cleanMask, maskArea, maskBBox, packBits, unpackBits } from './mask.js';
+import { resample, cleanMask, maskStats, maskArea, maskBBox, packBits, unpackBits } from './mask.js';
 import { fillOutside, objectColor, pickBackground, nextBackground } from './paint.js';
 import { Camera } from './capture.js';
 import { loadSegmenter } from './segment.js';
@@ -483,10 +483,22 @@ function setBanner(kind, text, spin = false, action = null) {
   b.append(box);
 }
 
-function runSegment(seg, shot) {
+let flatCount = 0;
+async function runSegment(seg, shot) {
   seg.setImage(frameData(shot), shot.id);
-  const out = seg.segment(shot.seeds);
+  let out = seg.segment(shot.seeds);
+  let st = maskStats(out.data, out.w, out.h, shot.seeds);
+  if (st.max - st.min < 1e-3 && seg.fallbackToCPU && ++flatCount >= 1) {
+    // flat answer: the GPU path did not work on this device, try the CPU path
+    if (await seg.fallbackToCPU()) {
+      seg.setImage(frameData(shot), shot.id);
+      out = seg.segment(shot.seeds);
+      st = maskStats(out.data, out.w, out.h, shot.seeds);
+    }
+  }
   const prob = resample(out.data, out.w, out.h, shot.fw, shot.fh);
+  const f = (v) => (Number.isFinite(v) ? (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(3)) : String(v));
+  shot.diag = `${seg.delegate || '-'} ${out.w}x${out.h} 範囲${f(st.min)}〜${f(st.max)} 点${f(st.seed)} 端${f(st.border)}`;
   shot.mask = cleanMask(prob, shot.fw, shot.fh, shot.seeds);
   shot.maskVer++;
   const a = maskArea(shot.mask), all = shot.fw * shot.fh;
@@ -512,7 +524,7 @@ async function segmentPending() {
     const shot = list[0];
     setBanner('info', `切り抜いています… ${done + 1} / ${done + list.length}`, true);
     await frame();
-    try { runSegment(seg, shot); } catch (e) { console.error(e); shot.status = 'fail'; }
+    try { await runSegment(seg, shot); } catch (e) { console.error(e); shot.status = 'fail'; shot.diag = `エラー: ${e.message || e}`; }
     done++;
     refreshTile(shot);
     updateBuild();
@@ -524,8 +536,10 @@ function summarize() {
   if (!session) return;
   const use = session.shots.filter((s) => s.use);
   const ok = use.filter((s) => s.status === 'ok').length, bad = use.filter((s) => s.status === 'fail').length;
-  if (ok < 3) setBanner('error', `使える切り抜きが${ok}枚です。3枚以上必要です。写真をタップして直してください。`);
-  else if (bad) setBanner('error', `うまく切り抜けなかった写真が${bad}枚あります。タップして直すか、使わない設定にしてください。`);
+  const diag = use.find((s) => s.status === 'fail' && s.diag)?.diag;
+  const tail = diag ? `\n（診断: ${diag}）` : '';
+  if (ok < 3) setBanner('error', `使える切り抜きが${ok}枚です。3枚以上必要です。写真をタップして直してください。${tail}`);
+  else if (bad) setBanner('error', `うまく切り抜けなかった写真が${bad}枚あります。タップして直すか、使わない設定にしてください。${tail}`);
   else setBanner('success', `${ok}枚とも切り抜けました。青い部分が物になっていればOKです。`);
   updateBuild();
 }
@@ -649,6 +663,9 @@ function drawEditor() {
   }
   $('#edPos').textContent = `${edIndex + 1} / ${session.shots.length}`;
   $('#edUse').textContent = shot.use ? '使わない' : '使う';
+  $('.ed-tools .hint').textContent = shot.status === 'fail' && shot.diag
+    ? `うまく切り抜けませんでした。物の上をタップしてください。（診断: ${shot.diag}）`
+    : '写真の上をタップして指定します。';
   $('#edPrev').hidden = edIndex === 0;
   $('#edNext').hidden = edIndex === session.shots.length - 1;
 }
@@ -660,7 +677,7 @@ async function resegment(shot) {
   catch { clearTimeout(slow); busy(); toast('切り抜きAIを読み込めませんでした'); return; }
   clearTimeout(slow);
   busy();
-  try { runSegment(seg, shot); } catch (e) { console.error(e); shot.status = 'fail'; }
+  try { await runSegment(seg, shot); } catch (e) { console.error(e); shot.status = 'fail'; shot.diag = `エラー: ${e.message || e}`; }
   drawEditor();
   refreshTile(shot);
 }

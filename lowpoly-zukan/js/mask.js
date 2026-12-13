@@ -49,19 +49,13 @@ function label(bin, W, H, value) {
  */
 export function cleanMask(prob, W, H, seeds) {
   const pos = seeds.filter((s) => s.mode !== 2);
-  let bin = new Uint8Array(W * H);
-  for (let i = 0; i < W * H; i++) bin[i] = prob[i] >= 0.5 ? 1 : 0;
-  const at = (s) => Math.min(H - 1, Math.max(0, Math.round(s.y * H - 0.5))) * W + Math.min(W - 1, Math.max(0, Math.round(s.x * W - 0.5)));
-
-  // If every positive point landed in "background" while most of the frame is
-  // "object", the model answered the other way round.
-  if (pos.length) {
-    const hit = pos.reduce((a, s) => a + prob[at(s)], 0) / pos.length;
-    let fg = 0;
-    for (let i = 0; i < W * H; i++) fg += bin[i];
-    if (hit < 0.5 && fg > 0.6 * W * H) for (let i = 0; i < W * H; i++) bin[i] ^= 1;
-  }
-
+  const st = maskStats(prob, W, H, seeds);
+  const bin = new Uint8Array(W * H);
+  // The model's output scale is not assumed (probability, 0..255 or logits):
+  // split halfway between what the tapped point says and what the border says.
+  if (!(Math.abs(st.seed - st.border) > 1e-4)) return bin;
+  const thr = (st.seed + st.border) / 2, up = st.seed > st.border;
+  for (let i = 0; i < W * H; i++) bin[i] = (up ? prob[i] > thr : prob[i] < thr) ? 1 : 0;
   const { lab, sizes } = label(bin, W, H, 1);
   if (!sizes.length) return bin;
   const keep = new Set();
@@ -121,4 +115,25 @@ export function unpackBits(bits, n) {
   const out = new Uint8Array(n);
   for (let i = 0; i < n; i++) out[i] = (bits[i >> 3] >> (i & 7)) & 1;
   return out;
+}
+
+/** Numbers for diagnosis: value range, value at the tapped points, typical border value. */
+export function maskStats(prob, W, H, seeds) {
+  let min = Infinity, max = -Infinity;
+  for (let i = 0; i < W * H; i++) { const v = prob[i]; if (v < min) min = v; if (v > max) max = v; }
+  const pos = seeds.filter((s) => s.mode !== 2);
+  let sum = 0, n = 0;
+  for (const s of pos) {
+    const cx = Math.round(s.x * W - 0.5), cy = Math.round(s.y * H - 0.5);
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const x = cx + dx, y = cy + dy;
+      if (x < 0 || y < 0 || x >= W || y >= H) continue;
+      sum += prob[y * W + x]; n++;
+    }
+  }
+  const border = [];
+  for (let x = 0; x < W; x += 2) { border.push(prob[x], prob[(H - 1) * W + x]); }
+  for (let y = 0; y < H; y += 2) { border.push(prob[y * W], prob[y * W + W - 1]); }
+  border.sort((a, b) => a - b);
+  return { min, max, seed: n ? sum / n : NaN, border: border[border.length >> 1] };
 }
