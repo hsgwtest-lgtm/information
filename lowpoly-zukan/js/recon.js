@@ -55,6 +55,13 @@ export const yawOf = (basis) => Math.atan2(basis.f[0], basis.f[1]) / DEG;
 export const pitchOf = (basis) => Math.asin(clamp(basis.f[2], -1, 1)) / DEG;
 export const wrapDeg = (d) => ((((d + 180) % 360) + 360) % 360) - 180;
 
+/**
+ * Focal length in pixels for a frame from the phone's main (26 mm equivalent)
+ * camera: about 67° across the long side of its 4:3 sensor. Square and 16:9
+ * streams are crops of that sensor, so the larger of the two estimates holds.
+ */
+export const focalFor = (W, H) => Math.max(Math.min(W, H), 0.755 * Math.max(W, H));
+
 // ------------------------------------------------------- distance fields
 
 function edt1d(f, d, v, z, n) {
@@ -130,7 +137,7 @@ export function sampleSDF(view, px, py) {
  * The object's height in the photo defines 1 world unit (s = pixels per unit),
  * so walking closer or farther between shots does not change the result.
  */
-export function prepareView(mask, W, H, basis) {
+export function prepareView(mask, W, H, basis, opts = {}) {
   let x0 = W, x1 = -1, y0 = H, y1 = -1, area = 0;
   for (let y = 0; y < H; y++) {
     const o = y * W;
@@ -143,7 +150,7 @@ export function prepareView(mask, W, H, basis) {
   }
   if (area < 16) return null;
   const h = y1 - y0 + 1, w = x1 - x0 + 1;
-  return {
+  const v = {
     W, H, basis, mask, area,
     sdf: signedDistance(mask, W, H),
     cx: (x0 + x1 + 1) / 2,
@@ -154,6 +161,37 @@ export function prepareView(mask, W, H, basis) {
     clippedV: y0 === 0 || y1 === H - 1,
     clipped: x0 === 0 || y0 === 0 || x1 === W - 1 || y1 === H - 1,
   };
+  if (opts.focal) {
+    // Pinhole camera: the object's center lies on the ray through the middle of
+    // its outline, at a distance d that calibrate() works out.
+    v.persp = true;
+    v.F = opts.focal;
+    v.ox = 0;
+    v.oy = 0;
+    const { r, u, f } = basis;
+    const a = (v.cx - W / 2) / v.F, b = -(v.cy - H / 2) / v.F;
+    const q = [f[0] + a * r[0] + b * u[0], f[1] + a * r[1] + b * u[1], f[2] + a * r[2] + b * u[2]];
+    const l = Math.hypot(q[0], q[1], q[2]);
+    v.dir = [q[0] / l, q[1] / l, q[2] / l];
+    v.d = v.F / v.s;
+    setCam(v);
+  }
+  return v;
+}
+
+function setCam(v) { v.c = [-v.d * v.dir[0], -v.d * v.dir[1], -v.d * v.dir[2]]; }
+
+/** Pixel position (and depth along the view) of a 3D point in a view. */
+export function project(v, X) {
+  const { r, u, f } = v.basis;
+  if (!v.persp) return [v.cx + v.s * dot(X, r), v.cy - v.s * dot(X, u), dot(X, f)];
+  const x = X[0] - v.c[0], y = X[1] - v.c[1], z = X[2] - v.c[2];
+  const zc = x * f[0] + y * f[1] + z * f[2];
+  return [
+    v.W / 2 + v.ox + (v.F * (x * r[0] + y * r[1] + z * r[2])) / zc,
+    v.H / 2 + v.oy - (v.F * (x * u[0] + y * u[1] + z * u[2])) / zc,
+    zc,
+  ];
 }
 
 /** Views whose object runs off the top or bottom get the median scale of the others. */
@@ -174,7 +212,16 @@ function evalGrid(views, origin, cell, nx, ny, nz, tol, dil) {
   const k = Math.min(tol, nv - 1);
   const best = new Float64Array(k + 1);
   const P = views.map((v) => {
-    const { r, u } = v.basis, s = v.s;
+    const { r, u, f } = v.basis, s = v.s;
+    if (v.persp) {
+      const o = [origin[0] - v.c[0], origin[1] - v.c[1], origin[2] - v.c[2]];
+      return {
+        v, persp: true, k: v.F, cx: v.W / 2 + v.ox, cy: v.H / 2 + v.oy, zmin: 0.1 * v.d,
+        a0: dot(o, r), ax: cell * r[0], ay: cell * r[1], az: cell * r[2],
+        b0: dot(o, u), bx: cell * u[0], by: cell * u[1], bz: cell * u[2],
+        z0: dot(o, f), zx: cell * f[0], zy: cell * f[1], zz: cell * f[2],
+      };
+    }
     return {
       v, inv: 1 / s,
       px0: v.cx + s * dot(origin, r), pxx: s * cell * r[0], pxy: s * cell * r[1], pxz: s * cell * r[2],
@@ -188,9 +235,20 @@ function evalGrid(views, origin, cell, nx, ny, nz, tol, dil) {
         best.fill(BIG);
         for (let i = 0; i < nv; i++) {
           const p = P[i];
-          const px = p.px0 + p.pxx * x + p.pxy * y + p.pxz * z;
-          const py = p.py0 + p.pyx * x + p.pyy * y + p.pyz * z;
-          const phi = sampleSDF(p.v, px, py) * p.inv;
+          let phi;
+          if (p.persp) {
+            const zc = p.z0 + p.zx * x + p.zy * y + p.zz * z;
+            if (zc < p.zmin) phi = -1;
+            else {
+              const px = p.cx + (p.k * (p.a0 + p.ax * x + p.ay * y + p.az * z)) / zc;
+              const py = p.cy - (p.k * (p.b0 + p.bx * x + p.by * y + p.bz * z)) / zc;
+              phi = (sampleSDF(p.v, px, py) * zc) / p.k;
+            }
+          } else {
+            const px = p.px0 + p.pxx * x + p.pxy * y + p.pxz * z;
+            const py = p.py0 + p.pyx * x + p.pyy * y + p.pyz * z;
+            phi = sampleSDF(p.v, px, py) * p.inv;
+          }
           if (phi < best[k]) {
             let j = k;
             while (j > 0 && best[j - 1] > phi) { best[j] = best[j - 1]; j--; }
@@ -234,13 +292,71 @@ function alignToHull(v, pts, margin) {
   v.cy = (y0 + y1) / 2 + (s * (b0 + b1)) / 2;
 }
 
+/**
+ * Pinhole views: the phone knows which way each photo looked, but not how far
+ * away it stood. Start from "the object looks equally tall in level shots" (or
+ * "you kept your distance" when looking down), then let every photo move its
+ * camera along its ray and shift slightly until the shape carved by all the
+ * OTHER photos fills its own outline exactly.
+ */
+export function calibrate(views, iterations = 6) {
+  const med = (a) => { const s = a.slice().sort((x, y) => x - y); return s[s.length >> 1]; };
+  const isLevel = (v) => Math.abs(pitchOf(v.basis)) <= 30 && !v.clippedV;
+  const level = views.filter(isLevel);
+  const useLevel = level.length >= 3;
+  const D = med((useLevel ? level : views).map((v) => v.F / v.s));
+  for (const v of views) {
+    v.d = useLevel && isLevel(v) ? v.F / v.s : D;
+    v.ox = 0; v.oy = 0;
+    setCam(v);
+  }
+  const half = Math.max(...views.map((v) => (Math.max(v.bbox[2] - v.bbox[0], v.bbox[3] - v.bbox[1]) * v.d) / v.F)) * 0.8 + 0.1;
+  const n = 30, cc = (2 * half) / (n - 1), N = n * n * n, nv = views.length;
+  const min1 = new Float32Array(N), min2 = new Float32Array(N), arg = new Int16Array(N);
+  for (let it = 0; it < iterations; it++) {
+    // smallest and second smallest signed distance per grid point, and which photo gave the smallest
+    min1.fill(1e9); min2.fill(1e9);
+    views.forEach((v, i) => {
+      const F = evalGrid([v], [-half, -half, -half], cc, n, n, n, 0, 0.004);
+      for (let j = 0; j < N; j++) {
+        const p = F[j];
+        if (p < min1[j]) { min2[j] = min1[j]; min1[j] = p; arg[j] = i; }
+        else if (p < min2[j]) min2[j] = p;
+      }
+    });
+    views.forEach((v, i) => {
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, cnt = 0;
+      for (let j = 0, z = 0; z < n; z++) for (let y = 0; y < n; y++) for (let x = 0; x < n; x++, j++) {
+        if ((arg[j] === i ? min2[j] : min1[j]) <= 0) continue;
+        const [px, py, zc] = project(v, [-half + x * cc, -half + y * cc, -half + z * cc]);
+        if (zc <= 0) continue;
+        const m = (v.F * cc) / (2 * zc);
+        if (px - m < x0) x0 = px - m; if (px + m > x1) x1 = px + m;
+        if (py - m < y0) y0 = py - m; if (py + m > y1) y1 = py + m;
+        cnt++;
+      }
+      if (cnt < 8) return;
+      const [bx0, by0, bx1, by1] = v.bbox;
+      const ratio = clamp(Math.sqrt(((x1 - x0) / (bx1 - bx0)) * ((y1 - y0) / (by1 - by0))), 0.7, 1.4);
+      v.d *= ratio ** 0.7;
+      v.ox += 0.6 * ((bx0 + bx1) / 2 - (x0 + x1) / 2);
+      v.oy += 0.6 * ((by0 + by1) / 2 - (y0 + y1) / 2);
+    });
+    const k = D / med(views.map((v) => v.d));
+    for (const v of views) { v.d *= k; setCam(v); }
+  }
+  for (const v of views) v.halfW = ((v.bbox[2] - v.bbox[0]) * v.d) / (2 * v.F);
+}
+
 export function reconstruct(views, opts = {}) {
   views = views.filter(Boolean);
   if (views.length < 2) throw new Error('写真が足りません（2枚以上必要です）');
-  let side = views.filter((v) => !isSteep(v));
-  let steep = views.filter(isSteep);
+  const persp = views.every((v) => v.persp);
+  if (persp && !opts.calibrated) calibrate(views);
+  let side = persp ? views : views.filter((v) => !isSteep(v));
+  let steep = persp ? [] : views.filter(isSteep);
   if (side.length < 2) { side = views; steep = []; }
-  fixClippedScales(side);
+  if (!persp) fixClippedScales(side);
   const res = opts.res ?? 72;
   const dil = opts.dilate ?? 0.01;
   const tolFor = (n) => clamp(Math.round(opts.tolerance ?? 0), 0, Math.max(0, n - 3));
@@ -355,7 +471,8 @@ export function simplifyMesh(mesh, targetTris, Meshopt, opts = {}) {
   const target = Math.max(8, Math.round(targetTris)) * 3;
   let indices = mesh.indices;
   if (indices.length > target) {
-    const flags = opts.regularize === false ? [] : ['Regularize'];
+    // plain edge collapses keep large flat faces and crisp corners (the low-poly look)
+    const flags = opts.regularize === true ? ['Regularize'] : [];
     let [out] = Meshopt.simplify(mesh.indices, mesh.positions, 3, target, 1.0, flags);
     if (out.length > target * 1.3) {
       const [sl] = Meshopt.simplifySloppy(mesh.indices, mesh.positions, 3, null, target, 1.0);
@@ -396,14 +513,13 @@ function rasterDepth(P, I, view, zres) {
   const k = zres / Math.max(view.W, view.H);
   const ZW = Math.max(2, Math.round(view.W * k)), ZH = Math.max(2, Math.round(view.H * k));
   const zb = new Float32Array(ZW * ZH).fill(BIG);
-  const { r, u, f } = view.basis;
   const nV = P.length / 3;
   const sx = new Float32Array(nV), sy = new Float32Array(nV), sd = new Float32Array(nV);
   for (let i = 0; i < nV; i++) {
-    const X = [P[3 * i], P[3 * i + 1], P[3 * i + 2]];
-    sx[i] = (view.cx + view.s * dot(X, r)) * k;
-    sy[i] = (view.cy - view.s * dot(X, u)) * k;
-    sd[i] = dot(X, f);
+    const [px, py, z] = project(view, [P[3 * i], P[3 * i + 1], P[3 * i + 2]]);
+    sx[i] = px * k;
+    sy[i] = py * k;
+    sd[i] = z;
   }
   for (let t = 0; t < I.length; t += 3) {
     const a = I[t], b = I[t + 1], c = I[t + 2];
@@ -449,7 +565,7 @@ export function projectViews(mesh, views, opts = {}) {
 
   const score = new Float32Array(T * nv), facing = new Float32Array(T * nv);
   for (let i = 0; i < nv; i++) {
-    const v = views[i], { r, u, f } = v.basis;
+    const v = views[i], { f } = v.basis;
     const Z = rasterDepth(P, I, v, opts.zres ?? 160);
     for (let t = 0; t < T; t++) {
       const n = [fn[3 * t], fn[3 * t + 1], fn[3 * t + 2]];
@@ -462,12 +578,12 @@ export function projectViews(mesh, views, opts = {}) {
       for (let sIdx = 0; sIdx < 4; sIdx++) {
         let q = c;
         if (sIdx > 0) { const V = vx(I[3 * t + sIdx - 1]); q = [(c[0] + V[0]) / 2, (c[1] + V[1]) / 2, (c[2] + V[2]) / 2]; }
-        const qx = (v.cx + v.s * dot(q, r)) * Z.k, qy = (v.cy - v.s * dot(q, u)) * Z.k;
-        const ix = Math.floor(qx), iy = Math.floor(qy);
+        const [qx0, qy0, qz] = project(v, q);
+        const ix = Math.floor(qx0 * Z.k), iy = Math.floor(qy0 * Z.k);
         if (ix < 0 || iy < 0 || ix >= Z.ZW || iy >= Z.ZH) continue;
-        if (dot(q, f) <= Z.zb[iy * Z.ZW + ix] + eps) vis++;
+        if (qz <= Z.zb[iy * Z.ZW + ix] + eps) vis++;
       }
-      const px = v.cx + v.s * dot(c, r), py = v.cy - v.s * dot(c, u);
+      const [px, py] = project(v, c);
       const inside = sampleSDF(v, px, py) > -2 ? 1 : 0.6;
       score[t * nv + i] = fac * (0.08 + 0.92 * (vis / 4)) * inside;
     }
@@ -504,13 +620,13 @@ export function projectViews(mesh, views, opts = {}) {
   const groups = [];
   let cur = -1;
   for (let k = 0; k < T; k++) {
-    const t = order[k], i = view[t], v = views[i], { r, u } = v.basis;
+    const t = order[k], i = view[t], v = views[i];
     if (i !== cur) { groups.push({ start: k * 3, count: 0, view: i }); cur = i; }
     groups[groups.length - 1].count += 3;
     for (let c = 0; c < 3; c++) {
       const X = vx(I[3 * t + c]);
       positions.set(X, (k * 3 + c) * 3);
-      const px = v.cx + v.s * dot(X, r), py = v.cy - v.s * dot(X, u);
+      const [px, py] = project(v, X);
       uvs[(k * 3 + c) * 2] = clamp(px / v.W, 0, 1);
       uvs[(k * 3 + c) * 2 + 1] = clamp(1 - py / v.H, 0, 1);
     }
@@ -523,7 +639,7 @@ export function projectViews(mesh, views, opts = {}) {
   }
   const ctr = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2];
   for (let i = 0; i < positions.length; i += 3) for (let a = 0; a < 3; a++) positions[i + a] -= ctr[a];
-  return { positions, uvs, groups, size: [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]] };
+  return { positions, uvs, groups, center: ctr, size: [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]] };
 }
 
 function faceNeighbors(I, nV) {
@@ -545,7 +661,7 @@ function faceNeighbors(I, nV) {
 /** Whole pipeline: masks + camera axes → textured low-poly groups (views must not contain nulls). */
 export function buildModel(views, Meshopt, params = {}) {
   if (views.some((v) => !v)) throw new Error('使えない写真が混ざっています');
-  const hi = reconstruct(views, { res: params.res ?? 72, tolerance: params.tolerance ?? 0, dilate: params.dilate ?? 0.012 });
+  const hi = reconstruct(views, { res: params.res ?? 72, tolerance: params.tolerance ?? 0, dilate: params.dilate ?? 0.012, calibrated: params.calibrated });
   const low = simplifyMesh(hi, params.faces ?? 300, Meshopt, { regularize: params.regularize });
   if (signedVolume(low) < 0) {
     for (let t = 0; t < low.indices.length; t += 3) { const a = low.indices[t + 1]; low.indices[t + 1] = low.indices[t + 2]; low.indices[t + 2] = a; }

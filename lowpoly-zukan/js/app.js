@@ -17,7 +17,7 @@ const LOOSE = [
   { label: 'ゆるめ', tolerance: 1, dilate: 0.012 },
   { label: 'かなりゆるめ', tolerance: 1, dilate: 0.03 },
 ];
-const DEFAULTS = { faces: 300, loose: 1, tex: 128, pixel: false, dir: 'right', tilt: -15 };
+const DEFAULTS = { faces: 300, loose: 1, tex: 128, pixel: false, dir: 'right', tilt: -15, bright: true };
 const STEEP = 50; // degrees of looking down that count as a shot from above
 
 const $ = (s) => document.querySelector(s);
@@ -735,11 +735,14 @@ function currentViews() {
   if (key !== session.viewsKey) {
     const n = used.length, sign = session.params.dir === 'left' ? 1 : -1;
     const pairs = used
-      .map((s, i) => [s, R.prepareView(s.mask, s.fw, s.fh, session.sensor ? s.basis : R.basisFromYaw((sign * i * 360) / n, session.params.tilt))])
+      .map((s, i) => [s, R.prepareView(s.mask, s.fw, s.fh, session.sensor ? s.basis : R.basisFromYaw((sign * i * 360) / n, session.params.tilt), { focal: R.focalFor(s.fw, s.fh) })])
       .filter(([, v]) => v);
     session.used = pairs.map((p) => p[0]);
     session.views = pairs.map((p) => p[1]);
     session.viewsKey = key;
+    // where each photo was taken from is worked out once per set of photos
+    if (session.views.length >= 3) R.calibrate(session.views);
+    session.exposure = exposureFor(session.used);
   }
   return session.views;
 }
@@ -760,18 +763,67 @@ function coverage(mask, W, H, tw, th) {
   return a;
 }
 
-function textureOf(shot, size) {
-  const key = `${size}:${shot.maskVer}`;
+/**
+ * One brightness curve for the whole set (so faces from different photos match):
+ * lift dark captures. Measured on each pixel's brightest channel, so a vivid
+ * red is not mistaken for a dark one.
+ */
+function exposureFor(shots) {
+  let sum = 0, n = 0;
+  for (const s of shots) {
+    const d = frameData(s).data, m = s.mask;
+    for (let i = 0; i < m.length; i += 3) {
+      if (!m[i]) continue;
+      sum += Math.max(d[4 * i], d[4 * i + 1], d[4 * i + 2]) / 255;
+      n++;
+    }
+  }
+  const mean = n ? sum / n : 1;
+  const e = mean > 0.02 && mean < 0.55 ? Math.max(0.55, Math.log(0.55) / Math.log(mean)) : 1;
+  return Math.round(e * 100) / 100;
+}
+
+/** Mask coverage (0..1) of each texture pixel for the crop x0,y0,cw,ch of the mask. */
+function cropCoverage(mask, W, H, x0, y0, cw, ch, tw, th) {
+  const a = new Float32Array(tw * th);
+  const at = (x, y) => mask[Math.min(H - 1, Math.max(0, y)) * W + Math.min(W - 1, Math.max(0, x))];
+  for (let y = 0; y < th; y++) {
+    const fy = y0 + ((y + 0.5) * ch) / th - 0.5, iy = Math.floor(fy), ty = fy - iy;
+    for (let x = 0; x < tw; x++) {
+      const fx = x0 + ((x + 0.5) * cw) / tw - 0.5, ix = Math.floor(fx), tx = fx - ix;
+      const v = (at(ix, iy) * (1 - tx) + at(ix + 1, iy) * tx) * (1 - ty) + (at(ix, iy + 1) * (1 - tx) + at(ix + 1, iy + 1) * tx) * ty;
+      a[y * tw + x] = v >= 0.999 ? 1 : Math.max(0, (v - 0.3) / 0.7);
+    }
+  }
+  return a;
+}
+
+/** Texture from the part of the photo around the object (not the whole frame), so it stays sharp. */
+function textureOf(shot, size, exposure = 1) {
+  const key = `${size}:${shot.maskVer}:${exposure}`;
   if (shot.tex.has(key)) return shot.tex.get(key);
-  const k = size / Math.max(shot.fw, shot.fh);
-  const tw = Math.max(8, Math.round(shot.fw * k)), th = Math.max(8, Math.round(shot.fh * k));
+  const W = shot.fw, H = shot.fh;
+  const bb = maskBBox(shot.mask, W, H) || { x0: 0, y0: 0, x1: W, y1: H };
+  const mx = (bb.x1 - bb.x0) * 0.08 + 4, my = (bb.y1 - bb.y0) * 0.08 + 4;
+  const x0 = Math.max(0, Math.floor(bb.x0 - mx)), y0 = Math.max(0, Math.floor(bb.y0 - my));
+  const x1 = Math.min(W, Math.ceil(bb.x1 + mx)), y1 = Math.min(H, Math.ceil(bb.y1 + my));
+  const cw = x1 - x0, ch = y1 - y0, k = size / Math.max(cw, ch);
+  const tw = Math.max(8, Math.round(cw * k)), th = Math.max(8, Math.round(ch * k));
+  const sx = shot.photo.width / W, sy = shot.photo.height / H;
   const c = canvasOf(tw, th), ctx = c.getContext('2d', { willReadFrequently: true });
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(shot.photo, 0, 0, tw, th);
+  ctx.drawImage(shot.photo, x0 * sx, y0 * sy, cw * sx, ch * sy, 0, 0, tw, th);
   const img = ctx.getImageData(0, 0, tw, th);
-  fillOutside(img.data, coverage(shot.mask, shot.fw, shot.fh, tw, th), tw, th);
+  fillOutside(img.data, cropCoverage(shot.mask, W, H, x0, y0, cw, ch, tw, th), tw, th);
+  if (exposure !== 1) {
+    const lut = new Uint8ClampedArray(256);
+    for (let i = 0; i < 256; i++) lut[i] = Math.round(255 * (i / 255) ** exposure);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) { d[i] = lut[d[i]]; d[i + 1] = lut[d[i + 1]]; d[i + 2] = lut[d[i + 2]]; }
+  }
   ctx.putImageData(img, 0, 0);
-  for (const old of [...shot.tex.keys()]) if (!old.endsWith(`:${shot.maskVer}`)) shot.tex.delete(old);
+  c.crop = { x0, y0, w: cw, h: ch };
+  for (const old of [...shot.tex.keys()]) if (!old.split(':')[1] || old.split(':')[1] !== String(shot.maskVer)) shot.tex.delete(old);
   shot.tex.set(key, c);
   return c;
 }
@@ -799,11 +851,19 @@ function rebuild(keepView = true) {
   const views = currentViews();
   if (views.length < 3) throw new Error('使える写真が3枚以上必要です');
   const p = session.params, L = LOOSE[p.loose];
-  const model = R.buildModel(views, MeshoptSimplifier, { faces: p.faces, tolerance: L.tolerance, dilate: L.dilate });
+  const model = R.buildModel(views, MeshoptSimplifier, { faces: p.faces, tolerance: L.tolerance, dilate: L.dilate, calibrated: true, regularize: p.regularize });
+  const exposure = p.bright ? session.exposure || 1 : 1;
   const map = new Map(), images = [];
   for (const g of model.groups) {
-    if (!map.has(g.view)) { map.set(g.view, images.length); images.push(textureOf(session.used[g.view], p.tex)); }
+    if (!map.has(g.view)) { map.set(g.view, images.length); images.push(textureOf(session.used[g.view], p.tex, exposure)); }
     g.tex = map.get(g.view);
+    // texture coordinates: whole frame → the cropped texture
+    const shot = session.used[g.view], { x0, y0, w, h } = images[g.tex].crop;
+    for (let k = g.start; k < g.start + g.count; k++) {
+      const px = model.uvs[2 * k] * shot.fw, py = (1 - model.uvs[2 * k + 1]) * shot.fh;
+      model.uvs[2 * k] = (px - x0) / w;
+      model.uvs[2 * k + 1] = 1 - (py - y0) / h;
+    }
   }
   session.model = model;
   session.images = images;
@@ -855,6 +915,7 @@ function syncControls() {
   setRadio($('#ctlTilt'), p.tilt);
   $('#noSensor').hidden = session.sensor;
   $('#ctlPixel').checked = p.pixel;
+  $('#ctlBright').checked = p.bright !== false;
 }
 
 function openDraft(keep) {
@@ -912,6 +973,10 @@ $('#ctlTilt').addEventListener('click', (e) => {
   if (!b) return;
   session.params.tilt = Number(b.dataset.v);
   setRadio(e.currentTarget, session.params.tilt);
+  scheduleRebuild();
+});
+$('#ctlBright').addEventListener('change', (e) => {
+  session.params.bright = e.target.checked;
   scheduleRebuild();
 });
 $('#ctlPixel').addEventListener('change', (e) => {
@@ -1212,6 +1277,45 @@ async function debugFromItem(it) {
   };
 }
 
+/** Rebuild a session from exported data, to reproduce a capture on another device. */
+async function importDebug(data) {
+  if (data?.app !== 'lowpoly-zukan' || !Array.isArray(data.shots)) throw new Error('調整用データではありません');
+  const s = newSession(data.session?.kind === 'camera' ? 'camera' : 'photos');
+  s.sensor = !!data.session?.sensor;
+  s.params = { ...DEFAULTS, ...(data.session?.params || {}) };
+  for (const r of data.shots) {
+    const shot = makeShot(await blobToCanvas(dataURLToBlob(r.photo)), r.ori || null);
+    if (r.basis) shot.basis = r.basis;
+    if (r.frame) { shot.fw = r.frame[0]; shot.fh = r.frame[1]; }
+    shot.rel = r.rel ?? null;
+    if (r.seeds) { shot.seeds = r.seeds; shot.seedsDefault = false; }
+    shot.use = r.use !== false;
+    if (r.mask) {
+      const mc = await blobToCanvas(dataURLToBlob(r.mask));
+      const c = canvasOf(shot.fw, shot.fh), ctx = c.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(mc, 0, 0, shot.fw, shot.fh);
+      const d = ctx.getImageData(0, 0, shot.fw, shot.fh).data, m = new Uint8Array(shot.fw * shot.fh);
+      for (let i = 0; i < m.length; i++) m[i] = d[4 * i] > 127 ? 1 : 0;
+      shot.mask = m;
+      shot.maskVer = 1;
+      shot.status = maskArea(m) > 30 ? 'ok' : 'fail';
+    }
+    s.shots.push(shot);
+  }
+  session = s;
+  openReview();
+}
+
+$('#pickDebug').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  busy('調整用データを読み込んでいます…');
+  try { await importDebug(JSON.parse(await f.text())); }
+  catch (err) { console.error(err); toast(err.message || '読み込めませんでした', 4000); }
+  busy();
+});
+
 let dbgFile = null; // prepared ahead so the share sheet opens inside a tap
 
 async function shareFile(file) {
@@ -1297,5 +1401,5 @@ window.__lpz = {
   get viewer() { return viewer; },
   camera,
   set session(s) { session = s; },
-  state, newSession, makeShot, openReview, rebuild, openDraft, loadItems, openSaved,
+  state, newSession, makeShot, openReview, rebuild, openDraft, loadItems, openSaved, importDebug,
 };
