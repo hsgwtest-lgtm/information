@@ -1596,7 +1596,13 @@ async function openGif(it, from) {
   gifItem = it;
   show('gif');
   $('#gifTitle').textContent = `GIFアニメ（No.${pad(it.no)}）`;
-  if (!gif) gif = new GifMaker($('#gifCanvas'));
+  if (!gif) {
+    gif = new GifMaker($('#gifCanvas'));
+    gif.onAngle = showGifAngle;
+  }
+  gif.yaw = 0;
+  gif.elev = 14;
+  showGifAngle(0, 14);
   syncGifControls();
   try {
     const images = await imagesOf(it);
@@ -1613,6 +1619,12 @@ async function openGif(it, from) {
   }
 }
 
+function showGifAngle(yaw, elev) {
+  const deg = Math.round((((yaw * 180) / Math.PI) % 360 + 540) % 360 - 180);
+  const h = elev > 45 ? '上から' : elev > 25 ? 'やや上から' : elev < -2 ? '下から' : elev < 8 ? '真横' : 'ななめ上';
+  $('#gifAngleOut').textContent = `${h}・${deg >= 0 ? '+' : ''}${deg}°`;
+}
+
 function leaveGif() {
   gif?.stop();
   if (state.gifFrom === 'saved' && state.items[state.index]) { show('viewer'); return; }
@@ -1621,6 +1633,9 @@ function leaveGif() {
 
 $('#btnGif').addEventListener('click', () => { const it = state.items[state.index]; if (it) openGif(it, 'saved'); });
 $('#gifBack').addEventListener('click', leaveGif);
+$('#gifAngleUp').addEventListener('click', () => gif?.setAngle(gif.yaw, 55));
+$('#gifAngleSide').addEventListener('click', () => gif?.setAngle(gif.yaw, 2));
+$('#gifAngleReset').addEventListener('click', () => gif?.setAngle(0, 14));
 $('#ctlMotion').addEventListener('click', (e) => {
   const b = e.target.closest('[role="radio"]');
   if (!b) return;
