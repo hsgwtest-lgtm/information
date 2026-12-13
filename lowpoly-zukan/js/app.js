@@ -17,7 +17,7 @@ const LOOSE = [
   { label: 'ゆるめ', tolerance: 1, dilate: 0.012 },
   { label: 'かなりゆるめ', tolerance: 1, dilate: 0.03 },
 ];
-const DEFAULTS = { faces: 300, loose: 1, tex: 128, pixel: false, dir: 'right', tilt: -15, bright: true };
+const DEFAULTS = { faces: 300, loose: 1, tex: 128, pixel: false, dir: 'right', tilt: -15, bright: true, shape: 'box' };
 const STEEP = 50; // degrees of looking down that count as a shot from above
 
 const $ = (s) => document.querySelector(s);
@@ -765,21 +765,21 @@ function coverage(mask, W, H, tw, th) {
 
 /**
  * One brightness curve for the whole set (so faces from different photos match):
- * lift dark captures. Measured on each pixel's brightest channel, so a vivid
- * red is not mistaken for a dark one.
+ * lift captures taken in a dim place. Judged on the whole frame, not on the
+ * object, so a black camera stays black instead of turning grey. Measured on
+ * each pixel's brightest channel, so a vivid red is not mistaken for a dark one.
  */
 function exposureFor(shots) {
   let sum = 0, n = 0;
   for (const s of shots) {
-    const d = frameData(s).data, m = s.mask;
-    for (let i = 0; i < m.length; i += 3) {
-      if (!m[i]) continue;
-      sum += Math.max(d[4 * i], d[4 * i + 1], d[4 * i + 2]) / 255;
+    const d = frameData(s).data;
+    for (let i = 0; i < d.length; i += 4 * 7) {
+      sum += Math.max(d[i], d[i + 1], d[i + 2]) / 255;
       n++;
     }
   }
   const mean = n ? sum / n : 1;
-  const e = mean > 0.02 && mean < 0.55 ? Math.max(0.55, Math.log(0.55) / Math.log(mean)) : 1;
+  const e = mean > 0.02 && mean < 0.45 ? Math.max(0.6, Math.log(0.5) / Math.log(mean)) : 1;
   return Math.round(e * 100) / 100;
 }
 
@@ -851,7 +851,14 @@ function rebuild(keepView = true) {
   const views = currentViews();
   if (views.length < 3) throw new Error('使える写真が3枚以上必要です');
   const p = session.params, L = LOOSE[p.loose];
-  const model = R.buildModel(views, MeshoptSimplifier, { faces: p.faces, tolerance: L.tolerance, dilate: L.dilate, calibrated: true, regularize: p.regularize });
+  const boxy = p.shape !== 'round';
+  const model = R.buildModel(views, MeshoptSimplifier, {
+    faces: p.faces, tolerance: L.tolerance, dilate: L.dilate, calibrated: true, regularize: p.regularize,
+    // things stand on something: flat bottom. Boxy things also get a flat lid and flat sides.
+    ground: true, lid: boxy, smooth: 1, panels: boxy ? 60 : 0, flat: 0.009,
+    // the photos themselves, to skip glare when choosing which photo paints each face
+    colors: session.used.map((s) => { const d = frameData(s); return { data: d.data, W: s.fw, H: s.fh }; }),
+  });
   const exposure = p.bright ? session.exposure || 1 : 1;
   const map = new Map(), images = [];
   for (const g of model.groups) {
@@ -913,6 +920,7 @@ function syncControls() {
   setRadio($('#ctlTex'), p.tex);
   setRadio($('#ctlDir'), p.dir);
   setRadio($('#ctlTilt'), p.tilt);
+  setRadio($('#ctlShape'), p.shape === 'round' ? 'round' : 'box');
   $('#noSensor').hidden = session.sensor;
   $('#ctlPixel').checked = p.pixel;
   $('#ctlBright').checked = p.bright !== false;
@@ -973,6 +981,13 @@ $('#ctlTilt').addEventListener('click', (e) => {
   if (!b) return;
   session.params.tilt = Number(b.dataset.v);
   setRadio(e.currentTarget, session.params.tilt);
+  scheduleRebuild();
+});
+$('#ctlShape').addEventListener('click', (e) => {
+  const b = e.target.closest('[role="radio"]');
+  if (!b) return;
+  session.params.shape = b.dataset.v;
+  setRadio(e.currentTarget, session.params.shape);
   scheduleRebuild();
 });
 $('#ctlBright').addEventListener('change', (e) => {

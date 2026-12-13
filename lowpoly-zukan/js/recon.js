@@ -348,6 +348,89 @@ export function calibrate(views, iterations = 6) {
   for (const v of views) v.halfW = ((v.bbox[2] - v.bbox[0]) * v.d) / (2 * v.F);
 }
 
+/** Separable 3D blur of the field (sigma in cells): irons out ridges from ragged outlines. */
+function smoothField(F, n, sigma) {
+  if (!(sigma > 0)) return;
+  const r = Math.max(1, Math.ceil(sigma * 2)), w = [];
+  let sum = 0;
+  for (let k = -r; k <= r; k++) { const v = Math.exp((-k * k) / (2 * sigma * sigma)); w.push(v); sum += v; }
+  for (let k = 0; k < w.length; k++) w[k] /= sum;
+  const strides = [1, n[0], n[0] * n[1]], tmp = new Float32Array(F.length);
+  for (let axis = 0; axis < 3; axis++) {
+    const st = strides[axis], len = n[axis];
+    for (let i = 0; i < F.length; i++) {
+      const c = Math.floor(i / st) % len;
+      let acc = 0;
+      for (let k = -r; k <= r; k++) {
+        const cc = Math.min(len - 1, Math.max(0, c + k));
+        acc += w[k + r] * F[i + (cc - c) * st];
+      }
+      tmp[i] = acc;
+    }
+    F.set(tmp);
+  }
+}
+
+/**
+ * Heights where the shape can be cut flat without uncovering any part of any
+ * photo's outline. Photos from above never see underneath (the carved shape
+ * grows a keel below) and see a box's lid only edge-on (it grows a roof).
+ * For the bottom: every outline pixel keeps the highest point that lands on it.
+ * For the top: every outline pixel keeps the lowest point that lands on it.
+ */
+function flatCuts(views, F, n, origin, cell) {
+  const pts = [];
+  for (let z = 0, i = 0; z < n[2]; z++) for (let y = 0; y < n[1]; y++) for (let x = 0; x < n[0]; x++, i++) {
+    if (F[i] > 0) pts.push(origin[0] + x * cell, origin[1] + y * cell, origin[2] + z * cell);
+  }
+  if (pts.length < 30) return { bottom: null, top: null };
+  let zmin = Infinity, zmax = -Infinity;
+  for (let k = 2; k < pts.length; k += 3) { if (pts[k] < zmin) zmin = pts[k]; if (pts[k] > zmax) zmax = pts[k]; }
+  let bottom = Infinity, top = -Infinity;
+  for (const v of views) {
+    if (!v.persp) continue;
+    const k = Math.min(1, 160 / Math.max(v.W, v.H));
+    const W = Math.ceil(v.W * k), H = Math.ceil(v.H * k);
+    const hiZ = new Float32Array(W * H).fill(-Infinity), loZ = new Float32Array(W * H).fill(Infinity);
+    for (let j = 0; j < pts.length; j += 3) {
+      const X = [pts[j], pts[j + 1], pts[j + 2]];
+      const [px, py, zc] = project(v, X);
+      if (zc <= 0) continue;
+      const rad = Math.max(0, Math.floor((v.F * cell * k) / (2 * zc)));
+      const cx = Math.floor(px * k), cy = Math.floor(py * k);
+      for (let yy = cy - rad; yy <= cy + rad; yy++) {
+        if (yy < 0 || yy >= H) continue;
+        for (let xx = cx - rad; xx <= cx + rad; xx++) {
+          if (xx < 0 || xx >= W) continue;
+          const o = yy * W + xx;
+          if (X[2] > hiZ[o]) hiZ[o] = X[2];
+          if (X[2] < loZ[o]) loZ[o] = X[2];
+        }
+      }
+    }
+    const his = [], los = [];
+    for (let yy = 0; yy < H; yy++) {
+      const my = Math.min(v.H - 1, Math.floor((yy + 0.5) / k));
+      for (let xx = 0; xx < W; xx++) {
+        if (!v.mask[my * v.W + Math.min(v.W - 1, Math.floor((xx + 0.5) / k))]) continue;
+        const o = yy * W + xx;
+        if (hiZ[o] > -Infinity) { his.push(hiZ[o]); los.push(loZ[o]); }
+      }
+    }
+    if (his.length < 20) continue;
+    his.sort((a, b) => a - b);
+    los.sort((a, b) => a - b);
+    const b = his[Math.floor(his.length * 0.004)], t = los[Math.ceil(los.length * 0.996) - 1];
+    if (b < bottom) bottom = b;
+    if (t > top) top = t;
+  }
+  // only worth cutting when there is a real keel / roof beyond that height
+  return {
+    bottom: Number.isFinite(bottom) && bottom - zmin > 2 * cell ? bottom : null,
+    top: Number.isFinite(top) && zmax - top > 2 * cell ? top : null,
+  };
+}
+
 export function reconstruct(views, opts = {}) {
   views = views.filter(Boolean);
   if (views.length < 2) throw new Error('写真が足りません（2枚以上必要です）');
@@ -387,6 +470,24 @@ export function reconstruct(views, opts = {}) {
   const n = [0, 1, 2].map((a) => Math.ceil((hi[a] - lo[a]) / cell) + 3);
   const origin = [lo[0] - cell, lo[1] - cell, lo[2] - cell];
   const F = evalGrid(views, origin, cell, n[0], n[1], n[2], tol, dil);
+  smoothField(F, n, opts.smooth || 0);
+  if ((opts.ground || opts.lid) && persp) {
+    // flat bottom where the object stands (nothing below the table survives),
+    // and optionally a flat lid instead of the roof that photos from above leave
+    const cut = flatCuts(views, F, n, origin, cell);
+    const z0 = opts.ground ? cut.bottom : null, z1 = opts.lid ? cut.top : null;
+    if (z0 != null || z1 != null) {
+      for (let z = 0, i = 0; z < n[2]; z++) {
+        const zz = origin[2] + z * cell;
+        let h = Infinity;
+        if (z0 != null) h = zz - z0;
+        if (z1 != null) h = Math.min(h, z1 - zz);
+        for (let k = 0; k < n[0] * n[1]; k++, i++) if (h < F[i]) F[i] = h;
+      }
+    }
+    opts.groundZ = z0;
+    opts.lidZ = z1;
+  }
   const mesh = surfaceNets(F, n[0], n[1], n[2], origin, cell);
   if (mesh.indices.length < 12) throw new Error('形を作れませんでした。写真の向きや切り抜きを確認してください');
   return mesh;
@@ -462,6 +563,298 @@ export function surfaceNets(F, nx, ny, nz, origin, cell) {
     }
   }
   return { positions: new Float32Array(pos), indices: new Uint32Array(tris) };
+}
+
+// ------------------------------------------------------------ flat panels
+
+/** Small binary heap of (key, a, b) entries, smallest key first. */
+class Heap {
+  constructor() { this.k = []; this.a = []; this.b = []; }
+  get size() { return this.k.length; }
+  push(key, a, b) {
+    const { k, a: A, b: B } = this;
+    let i = k.length;
+    k.push(key); A.push(a); B.push(b);
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (k[p] <= key) break;
+      k[i] = k[p]; A[i] = A[p]; B[i] = B[p];
+      i = p;
+    }
+    k[i] = key; A[i] = a; B[i] = b;
+  }
+  pop() {
+    const { k, a: A, b: B } = this;
+    const out = [A[0], B[0]];
+    const key = k.pop(), a = A.pop(), b = B.pop();
+    const n = k.length;
+    if (n) {
+      let i = 0;
+      for (;;) {
+        let c = 2 * i + 1;
+        if (c >= n) break;
+        if (c + 1 < n && k[c + 1] < k[c]) c++;
+        if (k[c] >= key) break;
+        k[i] = k[c]; A[i] = A[c]; B[i] = B[c];
+        i = c;
+      }
+      k[i] = key; A[i] = a; B[i] = b;
+    }
+    return out;
+  }
+}
+
+/** Eigenvalues and eigenvectors of a symmetric 3×3 matrix (Jacobi rotations). */
+function eigSym3(m) {
+  const a = [[m[0], m[1], m[2]], [m[3], m[4], m[5]], [m[6], m[7], m[8]]];
+  const V = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  for (let sweep = 0; sweep < 12; sweep++) {
+    let off = 0;
+    for (let p = 0; p < 2; p++) for (let q = p + 1; q < 3; q++) off += a[p][q] * a[p][q];
+    if (off < 1e-20) break;
+    for (let p = 0; p < 2; p++) for (let q = p + 1; q < 3; q++) {
+      if (Math.abs(a[p][q]) < 1e-15) continue;
+      const th = (a[q][q] - a[p][p]) / (2 * a[p][q]);
+      const t = Math.sign(th || 1) / (Math.abs(th) + Math.sqrt(th * th + 1));
+      const c = 1 / Math.sqrt(t * t + 1), sn = t * c;
+      for (let k = 0; k < 3; k++) { const x = a[k][p], y = a[k][q]; a[k][p] = c * x - sn * y; a[k][q] = sn * x + c * y; }
+      for (let k = 0; k < 3; k++) { const x = a[p][k], y = a[q][k]; a[p][k] = c * x - sn * y; a[q][k] = sn * x + c * y; }
+      for (let k = 0; k < 3; k++) { const x = V[k][p], y = V[k][q]; V[k][p] = c * x - sn * y; V[k][q] = sn * x + c * y; }
+    }
+  }
+  return { values: [a[0][0], a[1][1], a[2][2]], vectors: [0, 1, 2].map((j) => [V[0][j], V[1][j], V[2][j]]) };
+}
+
+/**
+ * Snap the dense surface onto about k flat panels (variational shape
+ * approximation): triangles are grouped by the way they face, each group gets
+ * one plane, and every vertex is pulled onto the planes of the groups around
+ * it. Box-like things get flat sides and straight edges; round things become
+ * clean facets. The simplifier then keeps exactly those panels.
+ */
+export function planarize(mesh, k, opts = {}) {
+  const P = mesh.positions, I = mesh.indices;
+  const T = I.length / 3, nV = P.length / 3;
+  if (T < 4 * k) return mesh;
+  const N = new Float64Array(T * 3), A = new Float64Array(T), C = new Float64Array(T * 3);
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let t = 0; t < T; t++) {
+    const a = 3 * I[3 * t], b = 3 * I[3 * t + 1], c = 3 * I[3 * t + 2];
+    const e1 = [P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]];
+    const e2 = [P[c] - P[a], P[c + 1] - P[a + 1], P[c + 2] - P[a + 2]];
+    const n = cross(e1, e2), l = Math.hypot(n[0], n[1], n[2]) || 1e-12;
+    N[3 * t] = n[0] / l; N[3 * t + 1] = n[1] / l; N[3 * t + 2] = n[2] / l;
+    A[t] = l / 2;
+    for (let q = 0; q < 3; q++) {
+      const v = (P[a + q] + P[b + q] + P[c + q]) / 3;
+      C[3 * t + q] = v;
+      if (v < lo[q]) lo[q] = v;
+      if (v > hi[q]) hi[q] = v;
+    }
+  }
+  const nbr = faceNeighbors(I, nV);
+  const size = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) || 1;
+  // spread the starting faces over directions and places (farthest point)
+  const pn = new Float64Array(k * 3), seed = new Int32Array(k);
+  const far = new Float64Array(T).fill(Infinity);
+  const L2 = (size * 0.35) ** 2;
+  let next = 0;
+  for (let t = 1; t < T; t++) if (C[3 * t + 2] > C[3 * next + 2]) next = t;
+  for (let p = 0; p < k; p++) {
+    const s0 = next;
+    seed[p] = s0;
+    let best = -1;
+    for (let t = 0; t < T; t++) {
+      const dn = (N[3 * t] - N[3 * s0]) ** 2 + (N[3 * t + 1] - N[3 * s0 + 1]) ** 2 + (N[3 * t + 2] - N[3 * s0 + 2]) ** 2;
+      const dp = ((C[3 * t] - C[3 * s0]) ** 2 + (C[3 * t + 1] - C[3 * s0 + 1]) ** 2 + (C[3 * t + 2] - C[3 * s0 + 2]) ** 2) / L2;
+      const d = dn + dp;
+      if (d < far[t]) far[t] = d;
+      if (far[t] > best) { best = far[t]; next = t; }
+    }
+  }
+  for (let p = 0; p < k; p++) pn.set([N[3 * seed[p]], N[3 * seed[p] + 1], N[3 * seed[p] + 2]], 3 * p);
+
+  const label = new Int32Array(T);
+  const err = (t, p) => A[t] * ((N[3 * t] - pn[3 * p]) ** 2 + (N[3 * t + 1] - pn[3 * p + 1]) ** 2 + (N[3 * t + 2] - pn[3 * p + 2]) ** 2);
+  const iters = opts.iterations ?? 8;
+  for (let it = 0; it <= iters; it++) {
+    // grow every panel from its seed, cheapest triangle first
+    label.fill(-1);
+    const heap = new Heap();
+    for (let p = 0; p < k; p++) {
+      if (label[seed[p]] >= 0) continue;
+      label[seed[p]] = p;
+      for (const o of nbr[seed[p]]) heap.push(err(o, p), o, p);
+    }
+    while (heap.size) {
+      const [t, p] = heap.pop();
+      if (label[t] >= 0) continue;
+      label[t] = p;
+      for (const o of nbr[t]) if (label[o] < 0) heap.push(err(o, p), o, p);
+    }
+    for (let t = 0; t < T; t++) if (label[t] < 0) label[t] = 0;
+    // refit each panel's direction, then pick the best-fitting triangle as the next seed
+    const acc = new Float64Array(k * 3);
+    for (let t = 0; t < T; t++) {
+      const p = label[t];
+      acc[3 * p] += A[t] * N[3 * t]; acc[3 * p + 1] += A[t] * N[3 * t + 1]; acc[3 * p + 2] += A[t] * N[3 * t + 2];
+    }
+    for (let p = 0; p < k; p++) {
+      const l = Math.hypot(acc[3 * p], acc[3 * p + 1], acc[3 * p + 2]);
+      if (l > 1e-12) pn.set([acc[3 * p] / l, acc[3 * p + 1] / l, acc[3 * p + 2] / l], 3 * p);
+    }
+    if (it === iters) break;
+    const bestE = new Float64Array(k).fill(Infinity);
+    for (let t = 0; t < T; t++) {
+      const p = label[t], e = err(t, p) / (A[t] || 1e-12);
+      if (e < bestE[p]) { bestE[p] = e; seed[p] = t; }
+    }
+  }
+  // fold tiny panels (a few stray triangles) into the neighbor they lean on most
+  let total = 0;
+  for (let t = 0; t < T; t++) total += A[t];
+  for (let pass = 0; pass < 6; pass++) {
+    const area = new Float64Array(k);
+    for (let t = 0; t < T; t++) area[label[t]] += A[t];
+    let changed = 0;
+    for (let t = 0; t < T; t++) {
+      if (area[label[t]] >= total * 0.004) continue;
+      let best = -1, bd = Infinity;
+      for (const o of nbr[t]) {
+        const q = label[o];
+        if (q === label[t] || area[q] < total * 0.004) continue;
+        const d = err(t, q);
+        if (d < bd) { bd = d; best = q; }
+      }
+      if (best >= 0) { label[t] = best; changed++; }
+    }
+    if (!changed) break;
+  }
+  // Join neighboring panels while the joined panel still lies close to one plane
+  // (root-mean-square distance below `flatness`, in the shape's units): a box
+  // keeps one panel per side, a bump such as a lens keeps its own panels.
+  const flatness = (opts.flat ?? 0.006) * size;
+  const MS = 13; // area, Σa·c (3), Σa·c·cᵀ (6), Σa·n (3)
+  const mom = new Float64Array(k * MS);
+  for (let t = 0; t < T; t++) {
+    const o = MS * label[t], w = A[t], x = C[3 * t], y = C[3 * t + 1], z = C[3 * t + 2];
+    mom[o] += w; mom[o + 1] += w * x; mom[o + 2] += w * y; mom[o + 3] += w * z;
+    mom[o + 4] += w * x * x; mom[o + 5] += w * x * y; mom[o + 6] += w * x * z;
+    mom[o + 7] += w * y * y; mom[o + 8] += w * y * z; mom[o + 9] += w * z * z;
+    mom[o + 10] += w * N[3 * t]; mom[o + 11] += w * N[3 * t + 1]; mom[o + 12] += w * N[3 * t + 2];
+  }
+  // how much the triangles' directions disagree (0 = all the same way)
+  const spread = (m) => 2 - (2 * Math.hypot(m[10], m[11], m[12])) / (m[0] || 1e-12);
+  const fit = (m) => {
+    const w = m[0] || 1e-12, cx = m[1] / w, cy = m[2] / w, cz = m[3] / w;
+    const cov = [
+      m[4] / w - cx * cx, m[5] / w - cx * cy, m[6] / w - cx * cz,
+      m[5] / w - cx * cy, m[7] / w - cy * cy, m[8] / w - cy * cz,
+      m[6] / w - cx * cz, m[8] / w - cy * cz, m[9] / w - cz * cz,
+    ];
+    const { values, vectors } = eigSym3(cov);
+    let e = 0;
+    for (let i = 1; i < 3; i++) if (values[i] < values[e]) e = i;
+    // a thin strip pins down no plane: fall back to the triangles' mean direction
+    const l = Math.hypot(m[10], m[11], m[12]) || 1e-12;
+    const avg = [m[10] / l, m[11] / l, m[12] / l];
+    let n = vectors[e];
+    const d = n[0] * avg[0] + n[1] * avg[1] + n[2] * avg[2];
+    if (Math.abs(d) < 0.85) n = avg;
+    else if (d < 0) n = neg(n);
+    const rms = Math.sqrt(Math.max(0, cov[0] * n[0] * n[0] + cov[4] * n[1] * n[1] + cov[8] * n[2] * n[2]
+      + 2 * (cov[1] * n[0] * n[1] + cov[2] * n[0] * n[2] + cov[5] * n[1] * n[2])));
+    return { rms, n, c: [cx, cy, cz] };
+  };
+  const parent = Int32Array.from({ length: k }, (_, i) => i);
+  const root = (x) => { while (parent[x] !== x) x = parent[x] = parent[parent[x]]; return x; };
+  const adj = new Set();
+  for (let t = 0; t < T; t++) for (const o of nbr[t]) {
+    const x = label[t], y = label[o];
+    if (x < y) adj.add(x * k + y);
+  }
+  const tmp = new Float64Array(MS);
+  for (;;) {
+    let best = null, bs = flatness;
+    for (const key of adj) {
+      const x = root(Math.floor(key / k)), y = root(key % k);
+      if (x === y) continue;
+      for (let i = 0; i < MS; i++) tmp[i] = mom[MS * x + i] + mom[MS * y + i];
+      if (spread(tmp) > 0.25) continue; // never fold a real corner flat
+      const e = fit(tmp).rms;
+      if (e < bs) { bs = e; best = [x, y]; }
+    }
+    if (!best) break;
+    const [x, y] = best;
+    parent[y] = x;
+    for (let i = 0; i < MS; i++) mom[MS * x + i] += mom[MS * y + i];
+  }
+  for (let t = 0; t < T; t++) label[t] = root(label[t]);
+  // each panel's plane: the best-fitting plane through its triangles, facing out
+  const po = new Float64Array(k);
+  for (let p = 0; p < k; p++) {
+    if (root(p) !== p || mom[MS * p] <= 0) continue;
+    const f = fit(mom.subarray(MS * p, MS * p + MS));
+    pn.set(f.n, 3 * p);
+    po[p] = f.n[0] * f.c[0] + f.n[1] * f.c[1] + f.n[2] * f.c[2];
+  }
+
+  // Pull each vertex onto the planes of the panels it touches: onto the plane
+  // inside a panel, onto the crease between two, into the corner of three.
+  // Directions the planes barely pin down (nearly parallel panels) are left
+  // alone, so no vertex shoots off (the dual-contouring way).
+  const touchL = Array.from({ length: nV }, () => []), touchW = Array.from({ length: nV }, () => []);
+  let edgeSum = 0;
+  for (let t = 0; t < T; t++) for (let c = 0; c < 3; c++) {
+    const v = I[3 * t + c], L = touchL[v], j = L.indexOf(label[t]);
+    if (j < 0) { L.push(label[t]); touchW[v].push(A[t]); } else touchW[v][j] += A[t];
+    const w = I[3 * t + ((c + 1) % 3)];
+    edgeSum += Math.hypot(P[3 * w] - P[3 * v], P[3 * w + 1] - P[3 * v + 1], P[3 * w + 2] - P[3 * v + 2]);
+  }
+  const edge = edgeSum / (3 * T);
+  const maxMove = opts.maxMove ?? 2 * edge;
+  const out = new Float32Array(P);
+  for (let v = 0; v < nV; v++) {
+    const ps = touchL[v], ws = touchW[v];
+    if (!ps.length) continue;
+    const x0 = [P[3 * v], P[3 * v + 1], P[3 * v + 2]];
+    let wsum = 0;
+    for (const w of ws) wsum += w;
+    const M = [0, 0, 0, 0, 0, 0, 0, 0, 0], r0 = [0, 0, 0];
+    for (let j = 0; j < ps.length; j++) {
+      const p = ps[j], w = ws[j] / wsum;
+      const n = [pn[3 * p], pn[3 * p + 1], pn[3 * p + 2]];
+      const res = po[p] - (n[0] * x0[0] + n[1] * x0[1] + n[2] * x0[2]);
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 3; c++) M[3 * r + c] += w * n[r] * n[c];
+        r0[r] += w * n[r] * res;
+      }
+    }
+    const { values, vectors } = eigSym3(M);
+    const top = Math.max(...values);
+    let dx = 0, dy = 0, dz = 0;
+    for (let e = 0; e < 3; e++) {
+      if (values[e] < 0.12 * top) continue;
+      const u = vectors[e], k2 = (u[0] * r0[0] + u[1] * r0[1] + u[2] * r0[2]) / values[e];
+      dx += k2 * u[0]; dy += k2 * u[1]; dz += k2 * u[2];
+    }
+    const m = Math.hypot(dx, dy, dz);
+    if (m > maxMove) { const s = maxMove / m; dx *= s; dy *= s; dz *= s; }
+    out[3 * v] = x0[0] + dx; out[3 * v + 1] = x0[1] + dy; out[3 * v + 2] = x0[2] + dz;
+  }
+  // undo moves that fold triangles over
+  for (let pass = 0; pass < 4; pass++) {
+    let bad = 0;
+    for (let t = 0; t < T; t++) {
+      const a = 3 * I[3 * t], b2 = 3 * I[3 * t + 1], c2 = 3 * I[3 * t + 2];
+      const n = cross([out[b2] - out[a], out[b2 + 1] - out[a + 1], out[b2 + 2] - out[a + 2]], [out[c2] - out[a], out[c2 + 1] - out[a + 1], out[c2 + 2] - out[a + 2]]);
+      if (n[0] * N[3 * t] + n[1] * N[3 * t + 1] + n[2] * N[3 * t + 2] > 0) continue;
+      bad++;
+      for (const v of [a, b2, c2]) for (let q = 0; q < 3; q++) out[v + q] = (out[v + q] + P[v + q]) / 2;
+    }
+    if (!bad) break;
+  }
+  return { positions: out, indices: I, labels: label, panels: k };
 }
 
 // ------------------------------------------------------- simplification
@@ -564,9 +957,13 @@ export function projectViews(mesh, views, opts = {}) {
   }
 
   const score = new Float32Array(T * nv), facing = new Float32Array(T * nv);
+  // optional photo colors (RGBA at the mask's size): used to skip glare and stray background
+  const colors = opts.colors && opts.colors.length === nv ? opts.colors : null;
+  const col = colors ? new Float32Array(T * nv * 3).fill(-1) : null;
   for (let i = 0; i < nv; i++) {
     const v = views[i], { f } = v.basis;
     const Z = rasterDepth(P, I, v, opts.zres ?? 160);
+    const img = colors ? colors[i] : null;
     for (let t = 0; t < T; t++) {
       const n = [fn[3 * t], fn[3 * t + 1], fn[3 * t + 2]];
       const fac = -dot(n, f);
@@ -581,11 +978,48 @@ export function projectViews(mesh, views, opts = {}) {
         const [qx0, qy0, qz] = project(v, q);
         const ix = Math.floor(qx0 * Z.k), iy = Math.floor(qy0 * Z.k);
         if (ix < 0 || iy < 0 || ix >= Z.ZW || iy >= Z.ZH) continue;
-        if (qz <= Z.zb[iy * Z.ZW + ix] + eps) vis++;
+        if (qz <= Z.zb[iy * Z.ZW + ix] + eps) {
+          vis++;
+          if (img) {
+            const o = 4 * (clamp(Math.floor(qy0), 0, img.H - 1) * img.W + clamp(Math.floor(qx0), 0, img.W - 1));
+            const j = 3 * (t * nv + i);
+            if (col[j] < 0) { col[j] = 0; col[j + 1] = 0; col[j + 2] = 0; }
+            col[j] += img.data[o]; col[j + 1] += img.data[o + 1]; col[j + 2] += img.data[o + 2];
+          }
+        }
       }
+      if (img && vis) { const j = 3 * (t * nv + i); col[j] /= 255 * vis; col[j + 1] /= 255 * vis; col[j + 2] /= 255 * vis; }
       const [px, py] = project(v, c);
       const inside = sampleSDF(v, px, py) > -2 ? 1 : 0.6;
       score[t * nv + i] = fac * (0.08 + 0.92 * (vis / 4)) * inside;
+    }
+  }
+
+  if (col) {
+    // The same spot should look the same in every photo. A photo that sees it much
+    // brighter (glare on shiny parts) or in a different color (the table behind a
+    // slightly misplaced edge) is trusted less.
+    const cand = [], rs = [], gs = [], bs2 = [];
+    for (let t = 0; t < T; t++) {
+      let top = 0;
+      for (let i = 0; i < nv; i++) if (score[t * nv + i] > top) top = score[t * nv + i];
+      if (top <= 0) continue;
+      cand.length = 0;
+      for (let i = 0; i < nv; i++) if (score[t * nv + i] >= 0.3 * top && col[3 * (t * nv + i)] >= 0) cand.push(i);
+      if (cand.length < 3) continue;
+      rs.length = gs.length = bs2.length = 0;
+      for (const i of cand) { const j = 3 * (t * nv + i); rs.push(col[j]); gs.push(col[j + 1]); bs2.push(col[j + 2]); }
+      const med = (a) => { a.sort((x, y) => x - y); const h = a.length >> 1; return a.length % 2 ? a[h] : (a[h - 1] + a[h]) / 2; };
+      const m = [med(rs), med(gs), med(bs2)];
+      const mb = Math.max(m[0], m[1], m[2]);
+      for (const i of cand) {
+        const j = 3 * (t * nv + i);
+        const c = [col[j], col[j + 1], col[j + 2]];
+        const glare = Math.max(0, Math.max(c[0], c[1], c[2]) - mb);
+        const diff = (Math.abs(c[0] - m[0]) + Math.abs(c[1] - m[1]) + Math.abs(c[2] - m[2])) / 3;
+        const dev = Math.max(0, glare + 0.5 * diff - 0.04);
+        score[t * nv + i] *= 1 / (1 + (dev / 0.08) ** 2);
+      }
     }
   }
 
@@ -661,13 +1095,17 @@ function faceNeighbors(I, nV) {
 /** Whole pipeline: masks + camera axes → textured low-poly groups (views must not contain nulls). */
 export function buildModel(views, Meshopt, params = {}) {
   if (views.some((v) => !v)) throw new Error('使えない写真が混ざっています');
-  const hi = reconstruct(views, { res: params.res ?? 72, tolerance: params.tolerance ?? 0, dilate: params.dilate ?? 0.012, calibrated: params.calibrated });
+  const ropts = { res: params.res ?? 72, tolerance: params.tolerance ?? 0, dilate: params.dilate ?? 0.012, calibrated: params.calibrated, ground: params.ground, lid: params.lid, smooth: params.smooth };
+  let hi = reconstruct(views, ropts);
+  if (params.panels > 0) hi = planarize(hi, params.panels, { flat: params.flat });
   const low = simplifyMesh(hi, params.faces ?? 300, Meshopt, { regularize: params.regularize });
   if (signedVolume(low) < 0) {
     for (let t = 0; t < low.indices.length; t += 3) { const a = low.indices[t + 1]; low.indices[t + 1] = low.indices[t + 2]; low.indices[t + 2] = a; }
   }
   const out = projectViews(low, views, params);
   out.triangles = low.indices.length / 3;
+  out.groundZ = ropts.groundZ ?? null;
+  out.lidZ = ropts.lidZ ?? null;
   out.hiTriangles = hi.indices.length / 3;
   return out;
 }
