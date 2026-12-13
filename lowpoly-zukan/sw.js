@@ -2,7 +2,7 @@
 // Other apps on this origin delete every cache but their own when they update,
 // so a page load re-adds anything of ours that went missing.
 const PREFIX = 'lpz-';
-const VERSION = PREFIX + 'v1.0.0';
+const VERSION = PREFIX + 'v1.0.1';
 const RUNTIME = PREFIX + 'runtime-v1'; // MediaPipe runtime + model, web font
 const ASSETS = [
   './',

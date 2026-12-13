@@ -15,30 +15,44 @@ export function loadSegmenter() {
     loading = (async () => {
       const mp = await import(`${MP_BASE}/vision_bundle.mjs`);
       const files = await mp.FilesetResolver.forVisionTasks(`${MP_BASE}/wasm`);
-      let seg;
+      const make = (delegate) => mp.InteractiveSegmenter.createFromOptions(files, { baseOptions: { modelAssetPath: MODEL, delegate } });
+      let seg, delegate = 'GPU';
       try {
-        seg = await mp.InteractiveSegmenter.createFromOptions(files, { baseOptions: { modelAssetPath: MODEL, delegate: 'GPU' } });
+        seg = await make('GPU');
       } catch (e) {
         console.warn('GPU delegate failed, using CPU', e);
-        seg = await mp.InteractiveSegmenter.createFromOptions(files, { baseOptions: { modelAssetPath: MODEL, delegate: 'CPU' } });
+        delegate = 'CPU';
+        seg = await make('CPU');
       }
-      return wrap(seg);
+      return wrap(seg, delegate, make);
     })();
     loading.catch(() => { loading = null; });
   }
   return loading;
 }
 
-function wrap(seg) {
-  let current = null;
-  return {
+function wrap(seg, delegate, make) {
+  let current = null, image = null;
+  const api = {
+    get delegate() { return delegate; },
     /** Runs the heavy encoder once per photo. */
     setImage(imageData, key) {
       if (current === key) return;
       seg.setImage(imageData);
       current = key;
+      image = imageData;
     },
-    /** seeds: [{x, y, mode}] in 0..1; returns a probability map {data, w, h}. */
+    /** If the GPU path answers with a flat mask, switch to the CPU path for good. */
+    async fallbackToCPU() {
+      if (delegate === 'CPU') return false;
+      const cpu = await make('CPU');
+      try { seg.close?.(); } catch {}
+      seg = cpu;
+      delegate = 'CPU';
+      if (image) seg.setImage(image);
+      return true;
+    },
+    /** seeds: [{x, y, mode}] in 0..1; returns the raw output map {data, w, h}. */
     segment(seeds) {
       const strokes = seeds.map((s) => ({
         brushMode: s.mode === 2 ? NEGATIVE : POSITIVE,
@@ -54,4 +68,5 @@ function wrap(seg) {
       }
     },
   };
+  return api;
 }

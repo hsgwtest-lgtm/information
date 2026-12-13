@@ -242,6 +242,7 @@ svg { display: block; }
   font-size: 16px; line-height: 1.6; background: #fff;
 }
 .banner:empty { display: none; }
+.banner p { white-space: pre-line; }
 .banner.error { border-color: var(--error); }
 .banner.success { border-color: var(--success); }
 .banner .spinner { width: 22px; height: 22px; border-width: 3px; margin-top: 2px; flex: none; }
