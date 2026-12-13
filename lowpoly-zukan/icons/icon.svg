@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#F6D94A"/>
+  <g transform="translate(256 262) scale(5.2) translate(-32 -32)">
+    <path d="M32 6 54 20 48 46 32 58 16 46 10 20Z" fill="#5B47EE"/>
+    <path d="M32 6 54 20 34 28Z" fill="#8EC4FF"/>
+    <path d="M32 6 34 28 10 20Z" fill="#7A6BFF"/>
+    <path d="M10 20 34 28 16 46Z" fill="#3F2FC4"/>
+    <path d="M54 20 48 46 34 28Z" fill="#6E5CF7"/>
+    <path d="M34 28 48 46 32 58 16 46Z" fill="#2A1E8F"/>
+  </g>
+</svg>
