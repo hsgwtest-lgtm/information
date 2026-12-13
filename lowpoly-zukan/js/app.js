@@ -971,7 +971,7 @@ async function saveDraft() {
   } catch (e) {
     console.error(e);
     busy();
-    toast('保存できませんでした。iPhoneの空き容量を確認してください', 4200);
+    toast(`保存できませんでした（${e?.name || ''} ${e?.message || e}）`, 6000);
   }
 }
 

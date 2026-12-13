@@ -31,13 +31,36 @@ async function run(store, mode, fn) {
   });
 }
 
+// iOS Safari sometimes refuses to store Blob objects in IndexedDB
+// ("Error preparing Blob/File data"), so images are stored as plain bytes.
+async function pack(v) {
+  if (v instanceof Blob) return { __bytes: await v.arrayBuffer(), type: v.type };
+  if (Array.isArray(v)) return Promise.all(v.map(pack));
+  if (v && typeof v === 'object' && v.constructor === Object) {
+    const out = {};
+    for (const [k, x] of Object.entries(v)) out[k] = await pack(x);
+    return out;
+  }
+  return v;
+}
+function unpack(v) {
+  if (v && typeof v === 'object' && v.__bytes instanceof ArrayBuffer) return new Blob([v.__bytes], { type: v.type });
+  if (Array.isArray(v)) return v.map(unpack);
+  if (v && typeof v === 'object' && v.constructor === Object) {
+    const out = {};
+    for (const [k, x] of Object.entries(v)) out[k] = unpack(x);
+    return out;
+  }
+  return v;
+}
+
 export const allItems = async () => {
-  const list = (await run('items', 'readonly', (s) => s.getAll())) || [];
+  const list = ((await run('items', 'readonly', (s) => s.getAll())) || []).map(unpack);
   return list.sort((a, b) => b.createdAt - a.createdAt);
 };
-export const putItem = (item) => run('items', 'readwrite', (s) => s.put(item));
-export const putSource = (src) => run('sources', 'readwrite', (s) => s.put(src));
-export const getSource = (id) => run('sources', 'readonly', (s) => s.get(id));
+export const putItem = async (item) => { const v = await pack(item); return run('items', 'readwrite', (s) => s.put(v)); };
+export const putSource = async (src) => { const v = await pack(src); return run('sources', 'readwrite', (s) => s.put(v)); };
+export const getSource = async (id) => unpack(await run('sources', 'readonly', (s) => s.get(id)));
 export async function removeItem(id) {
   await run('items', 'readwrite', (s) => s.delete(id));
   await run('sources', 'readwrite', (s) => s.delete(id));
