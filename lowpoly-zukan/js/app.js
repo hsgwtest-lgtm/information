@@ -8,6 +8,7 @@ import { Viewer } from './viewer.js';
 import { BoxView } from './box.js';
 import { GifMaker } from './gif.js';
 import { MOTIONS, motionById } from './motion.js';
+import { planCraft, toSTL, toPDF } from './craft.js';
 import * as db from './db.js';
 import { MeshoptSimplifier } from '../vendor/vendor.js';
 
@@ -1690,6 +1691,83 @@ $('#gifMake').addEventListener('click', async () => {
 $('#gifShare').addEventListener('click', () => { if (gifFile) shareFile(gifFile); });
 $('#gifClose').addEventListener('click', () => { $('#gifDone').hidden = true; });
 
+// ------------------------------------------------------- real world (craft)
+
+let craftItem = null, craftPlan = null, craftImages = null, craftTimer = 0, craftPDFFile = null;
+const craftOpts = (() => {
+  const d = { h: 60, folds: true, labels: true };
+  try { return { ...d, ...JSON.parse(localStorage.getItem('lpz-craft') || '{}') }; } catch { return d; }
+})();
+const saveCraftOpts = () => { try { localStorage.setItem('lpz-craft', JSON.stringify(craftOpts)); } catch {} };
+const craftName = (it, ext) => `${titleOf(it)}-${craftOpts.h}mm.${ext}`.replace(/[\\/:*?"<>|\s]+/g, '_');
+
+async function openCraft(it) {
+  craftItem = it;
+  show('craft');
+  $('#craftTitle').textContent = `リアルに作る（No.${pad(it.no)}）`;
+  $('#ctlCraftH').value = craftOpts.h;
+  rangeFill($('#ctlCraftH'));
+  $('#ctlCraftHOut').textContent = `${craftOpts.h}mm`;
+  $('#ctlCraftFolds').checked = craftOpts.folds;
+  $('#ctlCraftLabels').checked = craftOpts.labels;
+  $('#craftPages').replaceChildren();
+  craftImages = await imagesOf(it);
+  replanCraft();
+}
+
+function replanCraft() {
+  if (!craftItem || !craftImages) return;
+  craftPlan = planCraft(craftItem.model, craftImages, craftOpts.h, { folds: craftOpts.folds, labels: craftOpts.labels, title: `ローポリ図鑑 ${titleOf(craftItem)}` });
+  const [w, d, h] = craftPlan.size;
+  $('#craftSize').textContent = `でき上がり：幅 ${Math.round(w)} × 奥行き ${Math.round(d)} × 高さ ${Math.round(h)} mm`;
+  $('#craftInfo').textContent = `紙：A4 ${craftPlan.pages}枚・パーツ ${craftPlan.pieces}こ（${craftPlan.faces}面）${craftPlan.open ? `／形のすき間 ${craftPlan.open}か所（スライサーが自動で直します）` : ''}`;
+  const box = $('#craftPages');
+  box.replaceChildren();
+  for (let i = 0; i < craftPlan.pages; i++) box.append(craftPlan.draw(i, 72));
+}
+
+function scheduleCraft() {
+  clearTimeout(craftTimer);
+  craftTimer = setTimeout(replanCraft, 250);
+}
+
+$('#btnCraft').addEventListener('click', () => { const it = state.items[state.index]; if (it) openCraft(it); });
+$('#craftBack').addEventListener('click', () => { if (state.items[state.index]) show('viewer'); else show('home'); });
+$('#ctlCraftH').addEventListener('input', (e) => {
+  craftOpts.h = Number(e.target.value);
+  rangeFill(e.target);
+  $('#ctlCraftHOut').textContent = `${craftOpts.h}mm`;
+  saveCraftOpts();
+  scheduleCraft();
+});
+$('#ctlCraftFolds').addEventListener('change', (e) => { craftOpts.folds = e.target.checked; saveCraftOpts(); scheduleCraft(); });
+$('#ctlCraftLabels').addEventListener('change', (e) => { craftOpts.labels = e.target.checked; saveCraftOpts(); scheduleCraft(); });
+$('#craftSTL').addEventListener('click', () => {
+  if (!craftItem) return;
+  const file = new File([toSTL(craftItem.model, craftOpts.h)], craftName(craftItem, 'stl'), { type: 'model/stl' });
+  shareFile(file);
+});
+$('#craftPDF').addEventListener('click', async () => {
+  if (!craftPlan) return;
+  busy('紙のPDFを作っています…');
+  await frame();
+  try {
+    const pages = [];
+    for (let i = 0; i < craftPlan.pages; i++) { pages.push(craftPlan.draw(i, 200)); await frame(); }
+    const blob = await toPDF(pages);
+    craftPDFFile = new File([blob], craftName(craftItem, 'pdf'), { type: 'application/pdf' });
+    $('#craftDoneInfo').textContent = `A4 ${craftPlan.pages}枚・${(blob.size / 1024 / 1024).toFixed(1)}MB。印刷は「実際のサイズ（100%）」で。`;
+    busy();
+    $('#craftDone').hidden = false;
+  } catch (e) {
+    console.error(e);
+    busy();
+    toast(`PDFを作れませんでした（${e?.message || e}）`, 5000);
+  }
+});
+$('#craftDoneShare').addEventListener('click', () => { if (craftPDFFile) shareFile(craftPDFFile); });
+$('#craftDoneClose').addEventListener('click', () => { $('#craftDone').hidden = true; });
+
 // ------------------------------------------------------------------- start
 
 for (const r of document.querySelectorAll('input[type="range"]')) rangeFill(r);
@@ -1730,5 +1808,5 @@ window.__lpz = {
   camera,
   set session(s) { session = s; },
   state, newSession, makeShot, openReview, rebuild, openDraft, loadItems, openSaved, importDebug,
-  get box() { return box; }, get gif() { return gif; }, openGif, setHomeView,
+  get box() { return box; }, get gif() { return gif; }, openGif, setHomeView, openCraft, get craftPlan() { return craftPlan; },
 };

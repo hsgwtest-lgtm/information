@@ -22,6 +22,7 @@ const ASSETS = [
   './js/box.js',
   './js/gif.js',
   './js/motion.js',
+  './js/craft.js',
   './vendor/vendor.js',
   './vendor/extra.js',
   './icons/icon.svg',
