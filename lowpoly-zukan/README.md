@@ -32,4 +32,4 @@
 ## 開発
 
 - `vendor/vendor.js` は three.js r180 + OrbitControls + GLTFExporter + meshoptimizer の simplifier を esbuild でまとめたもの。作り直しは `sh tools/build-vendor.sh`。
-- ファイルを変えたら `sw.js` の `VERSION` を上げる。
+- ファイルを変えたら `version.js` の `APP_VERSION` を上げる（図鑑画面の下に表示され、キャッシュ名にも使われる）。
