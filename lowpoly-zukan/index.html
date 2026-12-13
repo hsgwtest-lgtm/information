@@ -250,6 +250,7 @@
       <div id="savedPanel" hidden>
         <p id="savedMeta" class="meta"></p>
         <button id="btnGif" class="btn btn-primary wide" type="button"><svg class="ico" aria-hidden="true"><use href="#i-film"/></svg>GIFアニメを作る</button>
+        <button id="btnCraft" class="btn wide" type="button"><svg class="ico" aria-hidden="true"><use href="#i-scissors"/></svg>リアルに作る（3Dプリント＋紙）</button>
         <div class="grid-btns">
           <button id="btnBg2" class="btn" type="button"><svg class="ico" aria-hidden="true"><use href="#i-palette"/></svg>背景色</button>
           <button id="btnAdjust" class="btn" type="button"><svg class="ico" aria-hidden="true"><use href="#i-sliders"/></svg>調整する</button>
@@ -313,6 +314,49 @@
       <button id="gifMake" class="btn btn-primary btn-lg grow" type="button"><svg class="ico" aria-hidden="true"><use href="#i-film"/></svg>GIFを作る</button>
     </div>
   </section>
+
+  <!-- ================= リアルに作る ================= -->
+  <section id="craft" class="screen scr-craft" aria-labelledby="craftTitle" hidden>
+    <header class="bar">
+      <button id="craftBack" class="icon-btn" type="button" aria-label="戻る"><svg><use href="#i-back"/></svg></button>
+      <h1 id="craftTitle" class="bar-title">リアルに作る</h1>
+      <span class="bar-spacer"></span>
+    </header>
+    <main class="scroll craft-main">
+      <div class="msg craft-steps">
+        <p>① 形を3Dプリンターで印刷（STL）<br>② 色をA4の紙に印刷（PDF）<br>③ 紙を切って、折り線で折りながら形に貼る</p>
+      </div>
+      <div class="card craft-card">
+        <div class="field">
+          <div class="field-head"><label for="ctlCraftH">高さ</label><output id="ctlCraftHOut" for="ctlCraftH">60mm</output></div>
+          <input id="ctlCraftH" type="range" min="30" max="150" step="5" value="60">
+          <p id="craftSize" class="hint"></p>
+        </div>
+        <label class="check"><input id="ctlCraftFolds" type="checkbox" checked><span>折り線をかく</span></label>
+        <label class="check"><input id="ctlCraftLabels" type="checkbox" checked><span>となりの番号をかく</span></label>
+        <p id="craftInfo" class="meta"></p>
+      </div>
+      <div id="craftPages" class="craft-pages" aria-label="印刷する紙の見本"></div>
+      <div class="msg craft-tips">
+        <p>・PDFは「実際のサイズ（100%）」で印刷してください。<br>・3Dプリントは平らな底を下に。紙の厚みは気にしなくて大丈夫です。<br>・大きな1枚から貼ると合わせやすいです。切り離した辺は同じ番号どうしが となりです。<br>・ポリゴン数を減らして作り直すと、折る所が少なく貼りやすくなります。</p>
+      </div>
+    </main>
+    <div class="actionbar">
+      <button id="craftSTL" class="btn btn-lg grow" type="button"><svg class="ico" aria-hidden="true"><use href="#i-share"/></svg>STL（形）</button>
+      <button id="craftPDF" class="btn btn-primary btn-lg grow" type="button"><svg class="ico" aria-hidden="true"><use href="#i-scissors"/></svg>PDF（紙）</button>
+    </div>
+  </section>
+
+  <div id="craftDone" class="ask" hidden>
+    <div class="dialog" role="dialog" aria-labelledby="craftDoneTitle">
+      <p id="craftDoneTitle" class="dialog-title">紙のPDFができました</p>
+      <p id="craftDoneInfo" class="meta"></p>
+      <div class="row">
+        <button id="craftDoneClose" class="btn" type="button">とじる</button>
+        <button id="craftDoneShare" class="btn btn-primary" type="button"><svg class="ico" aria-hidden="true"><use href="#i-share"/></svg>保存・共有</button>
+      </div>
+    </div>
+  </div>
 
   <div id="gifDone" class="ask" hidden>
     <div class="dialog gif-done" role="dialog" aria-labelledby="gifDoneTitle">
