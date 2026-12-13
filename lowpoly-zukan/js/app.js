@@ -5,6 +5,9 @@ import { fillOutside, objectColor, pickBackground, nextBackground } from './pain
 import { Camera } from './capture.js';
 import { loadSegmenter } from './segment.js';
 import { Viewer } from './viewer.js';
+import { BoxView } from './box.js';
+import { GifMaker } from './gif.js';
+import { MOTIONS, motionById } from './motion.js';
 import * as db from './db.js';
 import { MeshoptSimplifier } from '../vendor/vendor.js';
 
@@ -37,6 +40,8 @@ function show(id) {
   for (const s of document.querySelectorAll('.screen')) s.hidden = s.id !== id;
   state.screen = id;
   if (viewer) { if (id === 'viewer') viewer.start(); else viewer.stop(); }
+  if (id === 'home' && homeView === 'box') openBox(); else box?.stop();
+  if (id !== 'gif') gif?.stop();
 }
 
 let toastTimer = 0;
@@ -217,6 +222,7 @@ async function loadItems() {
   blobURLs.clear();
   try { state.items = await db.allItems(); }
   catch (e) { console.error(e); state.items = []; toast('図鑑を読み込めませんでした'); }
+  boxDirty = true;
   renderHome();
 }
 
@@ -255,6 +261,102 @@ function renderHome() {
 }
 
 const nextNo = () => state.items.reduce((m, it) => Math.max(m, it.no || 0), 0) + 1;
+
+// ------------------------------------------------------------- BOX view
+
+let homeView = (() => { try { return localStorage.getItem('lpz-home-view') === 'box' ? 'box' : 'list'; } catch { return 'list'; } })();
+let box = null, boxDirty = true, boxBusy = false, boxCardIndex = -1;
+
+function setHomeView(v) {
+  homeView = v;
+  try { localStorage.setItem('lpz-home-view', v); } catch {}
+  $('#tabList').setAttribute('aria-selected', String(v === 'list'));
+  $('#tabBox').setAttribute('aria-selected', String(v === 'box'));
+  $('#listView').hidden = v !== 'list';
+  $('#boxView').hidden = v !== 'box';
+  if (v === 'box') openBox();
+  else { box?.release(true); box?.stop(); $('#boxCard').hidden = true; }
+}
+
+async function openBox() {
+  if (state.screen !== 'home' || homeView !== 'box' || boxBusy) return;
+  const msg = $('#boxMsg');
+  if (!box) {
+    box = new BoxView($('#boxGl'));
+    box.onSelect = showBoxCard;
+    box.onRelease = () => { $('#boxCard').hidden = true; };
+  }
+  box.resize();
+  if (boxDirty) {
+    boxBusy = true;
+    box.stop();
+    $('#boxCard').hidden = true;
+    if (!state.items.length) {
+      box.clear();
+      box.render();
+      msg.textContent = 'まだ なにも入っていません。\n物を撮って 図鑑に入れると、ここで ころころ転がります。';
+      msg.hidden = false;
+      boxBusy = false;
+      return;
+    }
+    msg.textContent = 'ならべています…';
+    msg.hidden = false;
+    try {
+      const items = state.items.slice(0, 40);
+      const list = [];
+      for (const it of items) list.push({ id: it.id, model: it.model, images: await imagesOf(it), pixel: !!it.params?.pixel });
+      await box.setItems(list, (i, n) => { msg.textContent = `ならべています… ${i} / ${n}`; });
+      boxDirty = false;
+      msg.hidden = true;
+    } catch (e) {
+      console.error(e);
+      msg.textContent = '箱を作れませんでした';
+    } finally {
+      boxBusy = false;
+    }
+  }
+  if (state.screen === 'home' && homeView === 'box' && !boxDirty) box.start();
+}
+
+function showBoxCard(i) {
+  const it = state.items[i];
+  if (!it) return;
+  boxCardIndex = i;
+  $('#boxCardTitle').textContent = `No.${pad(it.no)}${it.name ? `　${it.name}` : ''}`;
+  const date = new Date(it.createdAt).toLocaleDateString('ja-JP');
+  $('#boxCardMeta').textContent = `${date} ・ ${it.triangles}ポリゴン ・ 写真${it.shots}枚`;
+  $('#boxCard').hidden = false;
+}
+
+$('#tabList').addEventListener('click', () => setHomeView('list'));
+$('#tabBox').addEventListener('click', () => setHomeView('box'));
+$('#boxShake').addEventListener('click', () => box?.shake());
+$('#boxTilt').addEventListener('click', async () => {
+  if (!box) return;
+  if (box.tiltOn) {
+    box.disableTilt();
+  } else if (!(await box.enableTilt())) {
+    toast('動きのセンサーを使えませんでした');
+  } else {
+    toast('iPhoneを かたむけると 転がります');
+  }
+  $('#boxTilt').setAttribute('aria-pressed', String(box.tiltOn));
+  $('#boxTilt').textContent = box.tiltOn ? 'かたむき ON' : 'かたむけて遊ぶ';
+  $('#boxTilt').classList.toggle('btn-primary', box.tiltOn);
+});
+$('#boxBack').addEventListener('click', () => box?.release());
+$('#boxOpen').addEventListener('click', () => {
+  const i = boxCardIndex;
+  box?.release(true);
+  $('#boxCard').hidden = true;
+  openSaved(i);
+});
+$('#boxGif').addEventListener('click', () => {
+  const it = state.items[boxCardIndex];
+  box?.release(true);
+  $('#boxCard').hidden = true;
+  if (it) openGif(it, 'home');
+});
 
 $('#btnShoot').addEventListener('click', openCapture);
 $('#pick').addEventListener('change', async (e) => {
@@ -1454,10 +1556,130 @@ $('#dbgSaved').addEventListener('click', () => {
   if (it) exportDebug(() => debugFromItem(it), `i:${it.id}:${it.updatedAt}`);
 });
 
+// ------------------------------------------------------------- GIF maker
+
+let gif = null, gifItem = null, gifFile = null, gifURL = '';
+const gifOpts = (() => {
+  const d = { motion: 'puka', bg: 'clear', size: 360, dots: false };
+  try { return { ...d, ...JSON.parse(localStorage.getItem('lpz-gif') || '{}') }; } catch { return d; }
+})();
+const saveGifOpts = () => { try { localStorage.setItem('lpz-gif', JSON.stringify(gifOpts)); } catch {} };
+const BG_HINT = {
+  clear: '物だけが切り抜かれた状態。動画やスタンプに重ねられます（ふちはドットのギザギザになります）。',
+  green: '緑一色の背景。動画アプリの「クロマキー」で緑を消して重ねられます。',
+  color: '図鑑の背景色のまま。',
+};
+
+function buildMotionChips() {
+  const box = $('#ctlMotion');
+  for (const m of MOTIONS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('role', 'radio');
+    b.dataset.v = m.id;
+    b.textContent = m.label;
+    box.append(b);
+  }
+}
+
+function syncGifControls() {
+  setRadio($('#ctlMotion'), gifOpts.motion);
+  setRadio($('#ctlGifBg'), gifOpts.bg);
+  setRadio($('#ctlGifSize'), gifOpts.size);
+  $('#ctlGifDots').checked = gifOpts.dots;
+  $('#motionNote').textContent = motionById(gifOpts.motion).note;
+  $('#gifBgHint').textContent = BG_HINT[gifOpts.bg] || '';
+}
+
+async function openGif(it, from) {
+  state.gifFrom = from;
+  gifItem = it;
+  show('gif');
+  $('#gifTitle').textContent = `GIFアニメ（No.${pad(it.no)}）`;
+  if (!gif) gif = new GifMaker($('#gifCanvas'));
+  syncGifControls();
+  try {
+    const images = await imagesOf(it);
+    if (state.screen !== 'gif' || gifItem !== it) return;
+    gif.setItem(it.model, images, { front: it.front, color: it.bg });
+    gif.setMotion(gifOpts.motion);
+    gif.setBackground(gifOpts.bg);
+    gif.setDots(gifOpts.dots);
+    gif.setSize(gifOpts.size);
+    gif.start();
+  } catch (e) {
+    console.error(e);
+    toast('GIFの見本を作れませんでした');
+  }
+}
+
+function leaveGif() {
+  gif?.stop();
+  if (state.gifFrom === 'saved' && state.items[state.index]) { show('viewer'); return; }
+  show('home');
+}
+
+$('#btnGif').addEventListener('click', () => { const it = state.items[state.index]; if (it) openGif(it, 'saved'); });
+$('#gifBack').addEventListener('click', leaveGif);
+$('#ctlMotion').addEventListener('click', (e) => {
+  const b = e.target.closest('[role="radio"]');
+  if (!b) return;
+  gifOpts.motion = b.dataset.v;
+  saveGifOpts();
+  syncGifControls();
+  gif?.setMotion(gifOpts.motion);
+});
+$('#ctlGifBg').addEventListener('click', (e) => {
+  const b = e.target.closest('[role="radio"]');
+  if (!b) return;
+  gifOpts.bg = b.dataset.v;
+  saveGifOpts();
+  syncGifControls();
+  gif?.setBackground(gifOpts.bg);
+});
+$('#ctlGifSize').addEventListener('click', (e) => {
+  const b = e.target.closest('[role="radio"]');
+  if (!b) return;
+  gifOpts.size = Number(b.dataset.v);
+  saveGifOpts();
+  syncGifControls();
+  gif?.setSize(gifOpts.size);
+});
+$('#ctlGifDots').addEventListener('change', (e) => {
+  gifOpts.dots = e.target.checked;
+  saveGifOpts();
+  gif?.setDots(gifOpts.dots);
+});
+$('#gifMake').addEventListener('click', async () => {
+  if (!gif?.mesh || !gifItem) return;
+  busy('GIFを作っています…');
+  await frame();
+  try {
+    const blob = await gif.encode(gifOpts.size, (i, n) => { $('#busyText').textContent = `GIFを作っています… ${Math.min(99, Math.round((100 * i) / n))}%`; });
+    const m = motionById(gifOpts.motion);
+    const name = `${titleOf(gifItem)}-${m.label}.gif`.replace(/[\\/:*?"<>|\s]+/g, '_');
+    gifFile = new File([blob], name, { type: 'image/gif' });
+    if (gifURL) URL.revokeObjectURL(gifURL);
+    gifURL = URL.createObjectURL(blob);
+    $('#gifOut').src = gifURL;
+    const px = gifOpts.dots ? Math.round(gifOpts.size / 3) * 3 : gifOpts.size;
+    $('#gifInfo').textContent = `${px}×${px}・48コマ・${(blob.size / 1024 / 1024).toFixed(1)}MB`;
+    busy();
+    $('#gifDone').hidden = false;
+  } catch (e) {
+    console.error(e);
+    busy();
+    toast(`GIFを作れませんでした（${e?.message || e}）`, 5000);
+  }
+});
+$('#gifShare').addEventListener('click', () => { if (gifFile) shareFile(gifFile); });
+$('#gifClose').addEventListener('click', () => { $('#gifDone').hidden = true; });
+
 // ------------------------------------------------------------------- start
 
 for (const r of document.querySelectorAll('input[type="range"]')) rangeFill(r);
 buildRing();
+buildMotionChips();
 updateDebugUI();
 let verTaps = [];
 $('#appVersion').addEventListener('click', () => {
@@ -1474,6 +1696,7 @@ $('#appVersion').addEventListener('click', () => {
 });
 await MeshoptSimplifier.ready;
 await loadItems();
+setHomeView(homeView);
 show('home');
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
@@ -1492,4 +1715,5 @@ window.__lpz = {
   camera,
   set session(s) { session = s; },
   state, newSession, makeShot, openReview, rebuild, openDraft, loadItems, openSaved, importDebug,
+  get box() { return box; }, get gif() { return gif; }, openGif, setHomeView,
 };

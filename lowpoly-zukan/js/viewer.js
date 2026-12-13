@@ -9,6 +9,57 @@ import {
 /** Model space (x east, y north, z up) → three.js (y up). */
 export const toThree = (v) => new Vector3(v[0], v[2], -v[1]);
 
+/** The same soft light everywhere the models are shown. */
+export function addLights(scene) {
+  scene.add(new HemisphereLight(0xffffff, 0x8c8c8c, 2.5));
+  const sun = new DirectionalLight(0xffffff, 1.25);
+  sun.position.set(3, 5, 4);
+  scene.add(sun);
+}
+
+/** Textures with crisp (dot) or smooth sampling. */
+export function setTextureFilter(textures, pixel) {
+  for (const t of textures) {
+    t.magFilter = pixel ? NearestFilter : LinearFilter;
+    t.minFilter = pixel ? NearestFilter : LinearMipmapLinearFilter;
+    t.generateMipmaps = !pixel;
+    t.needsUpdate = true;
+  }
+}
+
+/**
+ * A saved model as a three.js mesh (y up, centered).
+ * model: {positions, uvs, groups:[{start,count,tex}]}; images: one canvas per texture.
+ */
+export function buildModelMesh(model, images, { pixel = false } = {}) {
+  const src = model.positions, p = new Float32Array(src.length);
+  for (let i = 0; i < src.length; i += 3) { p[i] = src[i]; p[i + 1] = src[i + 2]; p[i + 2] = -src[i + 1]; }
+  const geo = new BufferGeometry();
+  geo.setAttribute('position', new Float32BufferAttribute(p, 3));
+  geo.setAttribute('uv', new Float32BufferAttribute(model.uvs, 2));
+  geo.computeVertexNormals();
+  const textures = images.map((img) => {
+    const t = new CanvasTexture(img);
+    t.colorSpace = SRGBColorSpace;
+    t.anisotropy = 2;
+    return t;
+  });
+  const mats = model.groups.map((g, k) => {
+    geo.addGroup(g.start, g.count, k);
+    return new MeshLambertMaterial({ map: textures[g.tex], flatShading: true });
+  });
+  setTextureFilter(textures, pixel);
+  const mesh = new Mesh(geo, mats);
+  geo.computeBoundingSphere();
+  return { mesh, textures, radius: geo.boundingSphere.radius || 1 };
+}
+
+export function disposeMesh(mesh, textures = []) {
+  mesh.geometry.dispose();
+  for (const m of [].concat(mesh.material)) m.dispose();
+  for (const t of textures) t.dispose();
+}
+
 export class Viewer {
   constructor(canvas) {
     this.canvas = canvas;
@@ -24,10 +75,7 @@ export class Viewer {
     });
     this.controls.addEventListener('start', () => { this.autoFit = false; this.setAutoRotate(false); });
     this.autoFit = false;
-    this.scene.add(new HemisphereLight(0xffffff, 0x8c8c8c, 2.5));
-    const sun = new DirectionalLight(0xffffff, 1.25);
-    sun.position.set(3, 5, 4);
-    this.scene.add(sun);
+    addLights(this.scene);
     this.group = new Group();
     this.scene.add(this.group);
     this.mesh = null;
@@ -63,9 +111,7 @@ export class Viewer {
   clear() {
     if (!this.mesh) return;
     this.group.remove(this.mesh);
-    this.mesh.geometry.dispose();
-    for (const m of this.mesh.material) m.dispose();
-    for (const t of this.textures) t.dispose();
+    disposeMesh(this.mesh, this.textures);
     this.mesh = null;
     this.textures = [];
   }
@@ -77,27 +123,11 @@ export class Viewer {
    */
   setModel(model, images, { front = null, keepView = false } = {}) {
     this.clear();
-    const src = model.positions, p = new Float32Array(src.length);
-    for (let i = 0; i < src.length; i += 3) { p[i] = src[i]; p[i + 1] = src[i + 2]; p[i + 2] = -src[i + 1]; }
-    const geo = new BufferGeometry();
-    geo.setAttribute('position', new Float32BufferAttribute(p, 3));
-    geo.setAttribute('uv', new Float32BufferAttribute(model.uvs, 2));
-    geo.computeVertexNormals();
-    this.textures = images.map((img) => {
-      const t = new CanvasTexture(img);
-      t.colorSpace = SRGBColorSpace;
-      t.anisotropy = 2;
-      return t;
-    });
-    const mats = model.groups.map((g, k) => {
-      geo.addGroup(g.start, g.count, k);
-      return new MeshLambertMaterial({ map: this.textures[g.tex], flatShading: true });
-    });
-    this.applyFilter();
-    this.mesh = new Mesh(geo, mats);
+    const built = buildModelMesh(model, images, { pixel: this.pixel });
+    this.mesh = built.mesh;
+    this.textures = built.textures;
     this.group.add(this.mesh);
-    geo.computeBoundingSphere();
-    this.radius = geo.boundingSphere.radius || 1;
+    this.radius = built.radius;
     if (!keepView) this.frame(front);
     this.render();
   }
@@ -132,12 +162,7 @@ export class Viewer {
   }
 
   applyFilter() {
-    for (const t of this.textures) {
-      t.magFilter = this.pixel ? NearestFilter : LinearFilter;
-      t.minFilter = this.pixel ? NearestFilter : LinearMipmapLinearFilter;
-      t.generateMipmaps = !this.pixel;
-      t.needsUpdate = true;
-    }
+    setTextureFilter(this.textures, this.pixel);
   }
 
   setAutoRotate(on) {
