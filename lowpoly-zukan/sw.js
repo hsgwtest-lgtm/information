@@ -4,7 +4,7 @@
 importScripts('./version.js');
 const PREFIX = 'lpz-';
 const VERSION = PREFIX + 'v' + self.APP_VERSION;
-const RUNTIME = PREFIX + 'runtime-v1'; // MediaPipe runtime + model, web font
+const RUNTIME = PREFIX + 'runtime-v1'; // MediaPipe runtime + model
 const ASSETS = [
   './',
   './index.html',
@@ -24,8 +24,9 @@ const ASSETS = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
+  './fonts/dotgothic16/font.css',
 ];
-const RUNTIME_HOSTS = ['cdn.jsdelivr.net', 'storage.googleapis.com', 'fonts.googleapis.com', 'fonts.gstatic.com'];
+const RUNTIME_HOSTS = ['cdn.jsdelivr.net', 'storage.googleapis.com'];
 
 async function precache() {
   const c = await caches.open(VERSION);

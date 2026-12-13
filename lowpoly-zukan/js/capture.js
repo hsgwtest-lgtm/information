@@ -60,15 +60,24 @@ export class Camera {
     return this.hasSensor() ? { ...this.reading, screen: screenAngle() } : null;
   }
 
-  /** Current frame as a canvas, longest side at most maxSide. */
+  /**
+   * The square in the middle of the current frame (exactly what the square
+   * viewfinder shows), at most maxSide pixels wide. `focalRatio` is the focal
+   * length in units of the square's side (iPhone main camera: the long side of
+   * the frame spans about 67°).
+   */
   grab(maxSide = 1024) {
     const v = this.video, vw = v.videoWidth, vh = v.videoHeight;
     if (!vw || !vh) return null;
-    const k = Math.min(1, maxSide / Math.max(vw, vh));
+    const side = Math.min(vw, vh);
+    const out = Math.min(maxSide, side);
     const c = document.createElement('canvas');
-    c.width = Math.round(vw * k);
-    c.height = Math.round(vh * k);
-    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+    c.width = out;
+    c.height = out;
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(v, (vw - side) / 2, (vh - side) / 2, side, side, 0, 0, out, out);
+    c.focalRatio = Math.max(side, 0.755 * Math.max(vw, vh)) / side;
     return c;
   }
 }
