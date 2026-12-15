@@ -143,10 +143,14 @@ export function unfold(m, scale, { start = 0, stretch = 0, longFirst = 1 } = {})
     return out;
   };
   const firstPlace = (t) => {
+    // Faces turn counter-clockwise seen from outside. The paper's y axis points
+    // down, so the third corner goes above the first edge (negative y): then
+    // the printed side shows every face as seen from outside, not mirrored.
+    // (Pieces only ever turn after this, never flip, so all faces follow.)
     const [a, b, c] = m.tris[t].map((v) => m.verts[v]);
     const ab = sub(b, a), ac = sub(c, a), L = len(ab);
     const x = dot(ac, ab) / L, y = len(cross(ab, ac)) / L;
-    return [[0, 0], [L * scale, 0], [x * scale, y * scale]];
+    return [[0, 0], [L * scale, 0], [x * scale, -y * scale]];
   };
   for (;;) {
     let seed = -1;
@@ -320,6 +324,35 @@ export function planCraft(model, images, heightMM, { folds = true, labels = true
   }
   const size = [(m.hi[0] - m.lo[0]) * scale, (m.hi[1] - m.lo[1]) * scale, heightMM];
 
+  // Faces no photo saw from the front (the bottom and the underside: every photo
+  // is taken from above) only have a picture of something else, seen through the
+  // object and mirrored. On paper they get a plain color instead: the average
+  // of the sides just above them.
+  const det2 = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+  const unseen = new Uint8Array(m.tris.length);
+  for (let t = 0; t < m.tris.length; t++) {
+    const uv = m.uvs[t];
+    const src = [0, 1, 2].map((c) => [uv[2 * c], 1 - uv[2 * c + 1]]);
+    if (det2(...src) * det2(...lay.place[t].pts) <= 0) unseen[t] = 1;
+  }
+  const plain = (() => {
+    const sum = [0, 0, 0];
+    let n = 0;
+    const zLow = m.lo[2] + 0.3 * (m.hi[2] - m.lo[2]);
+    const ctxs = images.map((img) => { try { return img.getContext?.('2d', { willReadFrequently: true }) || null; } catch { return null; } });
+    for (let t = 0; t < m.tris.length; t++) {
+      if (unseen[t] || normal(m, t)[2] < -0.3 || centroidOf(m, t)[2] > zLow) continue;
+      const g = ctxs[m.tex[t]], img = images[m.tex[t]];
+      if (!g) continue;
+      const uv = m.uvs[t];
+      const u = (uv[0] + uv[2] + uv[4]) / 3, v = (uv[1] + uv[3] + uv[5]) / 3;
+      const px = g.getImageData(Math.min(img.width - 1, Math.max(0, Math.floor(u * img.width))), Math.min(img.height - 1, Math.max(0, Math.floor((1 - v) * img.height))), 1, 1).data;
+      sum[0] += px[0]; sum[1] += px[1]; sum[2] += px[2];
+      n++;
+    }
+    return n ? `rgb(${Math.round(sum[0] / n)},${Math.round(sum[1] / n)},${Math.round(sum[2] / n)})` : '#808080';
+  })();
+
   /**
    * One A4 page as a canvas. side:
    *  'all'   colors, cut lines, folds and numbers on one side (single-sided printing)
@@ -372,12 +405,13 @@ export function planCraft(model, images, heightMM, { folds = true, labels = true
       return M ? { img, M } : null;
     };
     const paint = (t, poly) => {
-      const tx = texOf(t);
-      if (!tx) return;
       g.save();
       g.beginPath();
       poly.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
       g.closePath();
+      if (unseen[t]) { g.fillStyle = plain; g.fill(); g.restore(); return; }
+      const tx = texOf(t);
+      if (!tx) { g.restore(); return; }
       g.clip();
       g.setTransform(...tx.M);
       g.drawImage(tx.img, 0, 0);
@@ -477,7 +511,7 @@ export function planCraft(model, images, heightMM, { folds = true, labels = true
 
   let cutLen = 0;
   for (const L of lines) if (L.kind === 'cut') { const p = lay.place[L.t].pts; cutLen += Math.hypot(p[L.k][0] - p[(L.k + 1) % 3][0], p[L.k][1] - p[(L.k + 1) % 3][1]); }
-  return { pages: lay.pages, pieces: un.pieces.length, faces: m.tris.length, size, scale, open: openEdges(m), draw, mesh: m, cutLen };
+  return { pages: lay.pages, pieces: un.pieces.length, faces: m.tris.length, size, scale, open: openEdges(m), draw, mesh: m, cutLen, unseen: unseen.reduce((a, b) => a + b, 0) };
 }
 
 function centroidOf(m, t) {
