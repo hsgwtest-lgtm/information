@@ -420,7 +420,7 @@ export function planCraft(model, images, heightMM, { folds = true, labels = true
     if (!back) {
       // color a little past every cut line (painted first, faces go on top), so a
       // slightly outside cut shows color rather than white paper
-      const bleed = (side === 'front' ? 1.2 : 0.8) * k;
+      const bleed = 0.8 * k;   // same on both prints: a shift between the sides shows at the polygon edges anyway
       for (const L of lines) {
         if (L.kind !== 'cut') continue;
         const pl = lay.place[L.t];
