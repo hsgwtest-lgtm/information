@@ -359,8 +359,11 @@ export function planCraft(model, images, heightMM, { folds = true, labels = true
    *  'front' colors with a margin of color past the cut line, and a thin cut line
    *  'back'  folds and numbers, mirrored so they land behind their faces when the
    *          sheet is printed double-sided and flipped on its long edge
+   * foldColor / labelColor: 'auto' (white under dark on the colors, dark on the
+   * back; numbers on a white patch) or a CSS color (lines in that color; numbers
+   * in that color with no patch).
    */
-  function draw(page, dpi = 200, side = 'all') {
+  function draw(page, dpi = 200, side = 'all', { foldColor = 'auto', labelColor = 'auto' } = {}) {
     const k = dpi / 25.4;
     const back = side === 'back';
     const X = (x) => (back ? A4.w - x : x) * k, Y = (y) => y * k;
@@ -378,10 +381,12 @@ export function planCraft(model, images, heightMM, { folds = true, labels = true
     const which = side === 'all' ? '' : back ? '　うら面' : '　おもて面';
     g.fillText(`${title}　高さ ${heightMM}mm 用　${page + 1}/${lay.pages}${which}`, MARGIN * k, MARGIN * k);
     g.font = `${2.8 * k}px DotGothic16, sans-serif`;
+    // say only what is on the paper
+    const onBack = folds && labels ? '折り線と番号' : folds ? '折り線' : labels ? '番号' : '';
     const help = {
-      all: '「実際のサイズ（100%）」で印刷。実線で切る／- - 山折り／-・- 谷折り／同じ番号どうしが となり',
-      front: '両面印刷（長い辺でとじる）・実際のサイズ（100%）。細い線で切る。折り線と番号はうら面',
-      back: 'この面から見た折り方：- - 山折り／-・- 谷折り。同じ番号どうしが となり。四すみの十字は光に透かすと表と重なる',
+      all: ['「実際のサイズ（100%）」で印刷。実線で切る', folds && '- - 山折り／-・- 谷折り', labels && '同じ番号どうしが となり'].filter(Boolean).join('／'),
+      front: `両面印刷（長い辺でとじる）・実際のサイズ（100%）。細い線で切る。${onBack ? `${onBack}はうら面` : ''}`,
+      back: [folds && 'この面から見た折り方：- - 山折り／-・- 谷折り', labels && '同じ番号どうしが となり', '四すみの十字は光に透かすと表と重なる'].filter(Boolean).join('。'),
     }[side];
     g.fillText(help, MARGIN * k, (MARGIN + 6.5) * k);
     // four crosses at mirror-symmetric spots: held to the light they show how well the two sides line up
@@ -471,7 +476,11 @@ export function planCraft(model, images, heightMM, { folds = true, labels = true
       const kind = back ? (L.kind === 'mountain' ? 'valley' : 'mountain') : L.kind;
       const dash = kind === 'mountain' ? [1.6 * k, 1 * k] : [1.6 * k, 0.7 * k, 0.3 * k, 0.7 * k];
       g.setLineDash(dash);
-      if (!back) {
+      if (foldColor !== 'auto') {
+        g.strokeStyle = foldColor;
+        g.lineWidth = (back ? 0.16 : 0.2) * k;
+      } else if (!back) {
+        // white under dark: shows on any color
         g.strokeStyle = 'rgba(255,255,255,.85)';
         g.lineWidth = 0.2 * k;
         g.stroke();
@@ -499,10 +508,14 @@ export function planCraft(model, images, heightMM, { folds = true, labels = true
         const off = Math.min(1.8, l * 0.45);
         const x = X(mid[0] + (v[0] / l) * off), y = Y(mid[1] + (v[1] / l) * off);
         const txt = String(mk.n);
-        const w = g.measureText(txt).width + 0.8 * k;
-        g.fillStyle = 'rgba(255,255,255,.85)';
-        g.fillRect(x - w / 2, y - 1.4 * k, w, 2.8 * k);
-        g.fillStyle = '#1a1c2c';
+        if (labelColor === 'auto') {
+          const w = g.measureText(txt).width + 0.8 * k;
+          g.fillStyle = 'rgba(255,255,255,.85)';
+          g.fillRect(x - w / 2, y - 1.4 * k, w, 2.8 * k);
+          g.fillStyle = '#1a1c2c';
+        } else {
+          g.fillStyle = labelColor;
+        }
         g.fillText(txt, x, y);
       }
     }
