@@ -341,7 +341,16 @@
           <p id="craftSideHint" class="hint"></p>
         </div>
         <label class="check"><input id="ctlCraftFolds" type="checkbox" checked><span>折り線をかく</span></label>
+        <div id="craftFoldColorField" class="field color-field">
+          <div class="field-head"><span id="craftFoldColorLabel">折り線の色</span></div>
+          <div class="swatches" role="radiogroup" aria-labelledby="craftFoldColorLabel" id="ctlCraftFoldColor"></div>
+        </div>
         <label class="check"><input id="ctlCraftLabels" type="checkbox" checked><span>となりの番号をかく</span></label>
+        <div id="craftLabelColorField" class="field color-field">
+          <div class="field-head"><span id="craftLabelColorLabel">数字の色</span></div>
+          <div class="swatches" role="radiogroup" aria-labelledby="craftLabelColorLabel" id="ctlCraftLabelColor"></div>
+        </div>
+        <p id="craftColorHint" class="hint" hidden></p>
         <p id="craftInfo" class="meta"></p>
       </div>
       <div id="craftPages" class="craft-pages" aria-label="印刷する紙の見本"></div>

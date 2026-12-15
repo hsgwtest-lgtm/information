@@ -1695,7 +1695,7 @@ $('#gifClose').addEventListener('click', () => { $('#gifDone').hidden = true; })
 
 let craftItem = null, craftPlan = null, craftImages = null, craftTimer = 0, craftPDFFile = null;
 const craftOpts = (() => {
-  const d = { h: 60, folds: true, labels: true, side: 'all' };
+  const d = { h: 60, folds: true, labels: true, side: 'all', foldColor: 'auto', labelColor: 'auto' };
   try { return { ...d, ...JSON.parse(localStorage.getItem('lpz-craft') || '{}') }; } catch { return d; }
 })();
 const saveCraftOpts = () => { try { localStorage.setItem('lpz-craft', JSON.stringify(craftOpts)); } catch {} };
@@ -1704,6 +1704,66 @@ const SIDE_HINT = {
   back: '両面印刷（長い辺でとじる）。表は色だけ、線と番号はうら面に。でき上がりに線が見えません。家庭用プリンターの両面は1〜2mmずれることがあり、折り線は少しずれても形の角で自然に折れます。',
 };
 const craftPagesFor = (side) => (side === 'back' ? ['front', 'back'] : ['all']);
+const craftStyle = () => ({ foldColor: craftOpts.foldColor, labelColor: craftOpts.labelColor });
+
+// Colors for the fold lines and numbers: おまかせ, a few that print well, or any color.
+const INK = [['#ffffff', '白'], ['#1a1c2c', '黒'], ['#94b0c2', 'グレー'], ['#b13e53', '赤'], ['#3b5dc9', '青'], ['#ffcd75', '黄']];
+const isHex = (v) => /^#[0-9a-f]{6}$/i.test(v || '');
+const light = (hex) => {
+  const n = parseInt(hex.slice(1), 16), c = [n >> 16, (n >> 8) & 255, n & 255].map((v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] > 0.6;
+};
+function buildInk(group, key) {
+  const radio = (v, label, inner) => {
+    const b = document.createElement(v === 'pick' ? 'div' : 'button');
+    if (v !== 'pick') b.type = 'button';
+    b.className = v === 'auto' ? 'sw sw-auto' : 'sw';
+    b.setAttribute('role', 'radio');
+    b.dataset.v = v;
+    b.setAttribute('aria-label', label);
+    b.append(inner);
+    return b;
+  };
+  const chip = (color) => { const i = document.createElement('i'); if (color) i.style.background = color; return i; };
+  group.append(radio('auto', 'おまかせ', 'おまかせ'));
+  for (const [hex, name] of INK) group.append(radio(hex, name, chip(hex)));
+  // any color: the real color input lies over the swatch, so a tap opens the picker
+  const pick = radio('pick', 'じぶんで選ぶ', chip());
+  pick.classList.add('sw-pick');
+  const input = document.createElement('input');
+  input.type = 'color';
+  input.setAttribute('aria-label', `${key === 'foldColor' ? '折り線' : '数字'}の色をじぶんで選ぶ`);
+  pick.append(input);
+  group.append(pick);
+  const set = (v) => { craftOpts[key] = v; saveCraftOpts(); showInk(); scheduleCraftDraw(); };
+  group.addEventListener('click', (e) => {
+    const b = e.target.closest('[role="radio"]');
+    if (!b || b.dataset.v === 'pick') return;
+    set(b.dataset.v);
+  });
+  const chosen = () => { craftOpts[`${key}Pick`] = input.value; set(input.value); };
+  input.addEventListener('input', chosen);
+  input.addEventListener('change', chosen);
+  // a tap brings back the last color picked here (the picker opens as well)
+  input.addEventListener('click', () => { if (isHex(craftOpts[`${key}Pick`])) set(craftOpts[`${key}Pick`]); });
+}
+function showInk() {
+  for (const [id, key] of [['#ctlCraftFoldColor', 'foldColor'], ['#ctlCraftLabelColor', 'labelColor']]) {
+    const group = $(id), v = craftOpts[key];
+    const preset = v === 'auto' || INK.some(([h]) => h === v);
+    const pick = group.querySelector('.sw-pick'), mine = craftOpts[`${key}Pick`];
+    setRadio(group, preset ? v : 'pick');
+    if (isHex(mine)) { pick.querySelector('i').style.background = mine; pick.querySelector('input').value = mine; }
+  }
+  $('#craftFoldColorField').hidden = !craftOpts.folds;
+  $('#craftLabelColorField').hidden = !craftOpts.labels;
+  const notes = [];
+  if (craftOpts.labels && craftOpts.labelColor !== 'auto') notes.push('色を選んだ数字は、白い下地なしで印刷します（おまかせは白い下地つき）。');
+  const pale = [craftOpts.folds && craftOpts.foldColor, craftOpts.labels && craftOpts.labelColor].some((c) => isHex(c) && light(c));
+  if (craftOpts.side === 'back' && pale) notes.push('うら面は白い紙なので、明るい色は見えにくくなります。');
+  $('#craftColorHint').textContent = notes.join('');
+  $('#craftColorHint').hidden = !notes.length;
+}
 const craftName = (it, ext) => `${titleOf(it)}-${craftOpts.h}mm.${ext}`.replace(/[\\/:*?"<>|\s]+/g, '_');
 
 async function openCraft(it) {
@@ -1717,6 +1777,7 @@ async function openCraft(it) {
   setRadio($('#ctlCraftSide'), craftOpts.side);
   $('#craftSideHint').textContent = SIDE_HINT[craftOpts.side];
   $('#ctlCraftLabels').checked = craftOpts.labels;
+  showInk();
   $('#craftPages').replaceChildren();
   craftImages = await imagesOf(it);
   replanCraft();
@@ -1728,6 +1789,12 @@ function replanCraft() {
   const [w, d, h] = craftPlan.size;
   $('#craftSize').textContent = `でき上がり：幅 ${Math.round(w)} × 奥行き ${Math.round(d)} × 高さ ${Math.round(h)} mm`;
   $('#craftInfo').textContent = `紙：A4 ${craftPlan.pages}枚・パーツ ${craftPlan.pieces}こ（${craftPlan.faces}面）${craftPlan.open ? `／形のすき間 ${craftPlan.open}か所（スライサーが自動で直します）` : ''}`;
+  drawCraftPages();
+}
+
+// the paper preview only (colors change the drawing, not the net)
+function drawCraftPages() {
+  if (!craftPlan) return;
   const box = $('#craftPages');
   box.replaceChildren();
   const sides = craftPagesFor(craftOpts.side);
@@ -1739,7 +1806,7 @@ function replanCraft() {
         cap.textContent = `${i + 1}枚目　${side === 'front' ? 'おもて' : 'うら（左右反転）'}`;
         box.append(cap);
       }
-      box.append(craftPlan.draw(i, 72, side));
+      box.append(craftPlan.draw(i, 72, side, craftStyle()));
     }
   }
 }
@@ -1747,6 +1814,11 @@ function replanCraft() {
 function scheduleCraft() {
   clearTimeout(craftTimer);
   craftTimer = setTimeout(replanCraft, 250);
+}
+let craftDrawTimer = 0;
+function scheduleCraftDraw() {
+  clearTimeout(craftDrawTimer);
+  craftDrawTimer = setTimeout(drawCraftPages, 80);
 }
 
 $('#btnCraft').addEventListener('click', () => { const it = state.items[state.index]; if (it) openCraft(it); });
@@ -1764,11 +1836,14 @@ $('#ctlCraftSide').addEventListener('click', (e) => {
   craftOpts.side = b.dataset.v;
   setRadio(e.currentTarget, craftOpts.side);
   $('#craftSideHint').textContent = SIDE_HINT[craftOpts.side];
+  showInk();
   saveCraftOpts();
   scheduleCraft();
 });
-$('#ctlCraftFolds').addEventListener('change', (e) => { craftOpts.folds = e.target.checked; saveCraftOpts(); scheduleCraft(); });
-$('#ctlCraftLabels').addEventListener('change', (e) => { craftOpts.labels = e.target.checked; saveCraftOpts(); scheduleCraft(); });
+$('#ctlCraftFolds').addEventListener('change', (e) => { craftOpts.folds = e.target.checked; saveCraftOpts(); showInk(); scheduleCraft(); });
+$('#ctlCraftLabels').addEventListener('change', (e) => { craftOpts.labels = e.target.checked; saveCraftOpts(); showInk(); scheduleCraft(); });
+buildInk($('#ctlCraftFoldColor'), 'foldColor');
+buildInk($('#ctlCraftLabelColor'), 'labelColor');
 $('#craftSTL').addEventListener('click', () => {
   if (!craftItem) return;
   const file = new File([toSTL(craftItem.model, craftOpts.h)], craftName(craftItem, 'stl'), { type: 'model/stl' });
@@ -1782,7 +1857,7 @@ $('#craftPDF').addEventListener('click', async () => {
     const pages = [];
     // double-sided: front, back, front, back… (each sheet's back follows its front)
     for (let i = 0; i < craftPlan.pages; i++) {
-      for (const side of craftPagesFor(craftOpts.side)) { pages.push(craftPlan.draw(i, 200, side)); await frame(); }
+      for (const side of craftPagesFor(craftOpts.side)) { pages.push(craftPlan.draw(i, 200, side, craftStyle())); await frame(); }
     }
     const blob = await toPDF(pages);
     craftPDFFile = new File([blob], craftName(craftItem, 'pdf'), { type: 'application/pdf' });
