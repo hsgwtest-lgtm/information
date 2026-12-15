@@ -320,8 +320,17 @@ export function planCraft(model, images, heightMM, { folds = true, labels = true
   }
   const size = [(m.hi[0] - m.lo[0]) * scale, (m.hi[1] - m.lo[1]) * scale, heightMM];
 
-  function draw(page, dpi = 200) {
+  /**
+   * One A4 page as a canvas. side:
+   *  'all'   colors, cut lines, folds and numbers on one side (single-sided printing)
+   *  'front' colors with a margin of color past the cut line, and a thin cut line
+   *  'back'  folds and numbers, mirrored so they land behind their faces when the
+   *          sheet is printed double-sided and flipped on its long edge
+   */
+  function draw(page, dpi = 200, side = 'all') {
     const k = dpi / 25.4;
+    const back = side === 'back';
+    const X = (x) => (back ? A4.w - x : x) * k, Y = (y) => y * k;
     const cv = document.createElement('canvas');
     cv.width = Math.round(A4.w * k);
     cv.height = Math.round(A4.h * k);
@@ -329,63 +338,119 @@ export function planCraft(model, images, heightMM, { folds = true, labels = true
     g.fillStyle = '#fff';
     g.fillRect(0, 0, cv.width, cv.height);
     g.imageSmoothingQuality = 'high';
-    // header
+    // header (never mirrored: it has to stay readable)
     g.fillStyle = '#1a1c2c';
     g.font = `${4 * k}px DotGothic16, sans-serif`;
     g.textBaseline = 'top';
-    g.fillText(`${title}　高さ ${heightMM}mm 用　${page + 1}/${lay.pages}`, MARGIN * k, MARGIN * k);
+    const which = side === 'all' ? '' : back ? '　うら面' : '　おもて面';
+    g.fillText(`${title}　高さ ${heightMM}mm 用　${page + 1}/${lay.pages}${which}`, MARGIN * k, MARGIN * k);
     g.font = `${2.8 * k}px DotGothic16, sans-serif`;
-    g.fillText('「実際のサイズ（100%）」で印刷。実線で切る／- - 山折り／-・- 谷折り／同じ番号どうしが となり', MARGIN * k, (MARGIN + 6.5) * k);
-    // colors: every face gets its patch of the photo texture (a little bigger than the face to hide seams)
-    for (let t = 0; t < m.tris.length; t++) {
-      const pl = lay.place[t];
-      if (!pl || pl.page !== page) continue;
+    const help = {
+      all: '「実際のサイズ（100%）」で印刷。実線で切る／- - 山折り／-・- 谷折り／同じ番号どうしが となり',
+      front: '両面印刷（長い辺でとじる）・実際のサイズ（100%）。細い線で切る。折り線と番号はうら面',
+      back: 'この面から見た折り方：- - 山折り／-・- 谷折り。同じ番号どうしが となり。四すみの十字は光に透かすと表と重なる',
+    }[side];
+    g.fillText(help, MARGIN * k, (MARGIN + 6.5) * k);
+    // four crosses at mirror-symmetric spots: held to the light they show how well the two sides line up
+    if (side !== 'all') {
+      g.strokeStyle = 'rgba(0,0,0,.45)';
+      g.lineWidth = 0.15 * k;
+      for (const [x, y] of [[7, 7], [A4.w - 7, 7], [7, A4.h - 7], [A4.w - 7, A4.h - 7]]) {
+        g.beginPath();
+        g.moveTo(X(x - 1.5), Y(y)); g.lineTo(X(x + 1.5), Y(y));
+        g.moveTo(X(x), Y(y - 1.5)); g.lineTo(X(x), Y(y + 1.5));
+        g.stroke();
+      }
+    }
+    const seg = (t, kk) => { const p = lay.place[t].pts; return [p[kk], p[(kk + 1) % 3]]; };
+    const texOf = (t) => {
       const img = images[m.tex[t]];
-      if (!img) continue;
+      if (!img) return null;
       const iw = img.width, ih = img.height, uv = m.uvs[t];
       const src = [0, 1, 2].map((c) => [uv[2 * c] * iw, (1 - uv[2 * c + 1]) * ih]);
-      const dst = pl.pts.map((p) => [p[0] * k, p[1] * k]);
-      const M = affine(src, dst);
-      if (!M) continue;
-      const cx = (dst[0][0] + dst[1][0] + dst[2][0]) / 3, cy = (dst[0][1] + dst[1][1] + dst[2][1]) / 3;
-      const grow = 0.45 * k;
+      const M = affine(src, lay.place[t].pts.map((p) => [p[0] * k, p[1] * k]));
+      return M ? { img, M } : null;
+    };
+    const paint = (t, poly) => {
+      const tx = texOf(t);
+      if (!tx) return;
       g.save();
       g.beginPath();
-      dst.forEach((p, i) => {
-        const dx = p[0] - cx, dy = p[1] - cy, l = Math.hypot(dx, dy) || 1;
-        const x = p[0] + (dx / l) * grow, y = p[1] + (dy / l) * grow;
-        if (i) g.lineTo(x, y); else g.moveTo(x, y);
-      });
+      poly.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
       g.closePath();
       g.clip();
-      g.setTransform(M[0], M[1], M[2], M[3], M[4], M[5]);
-      g.drawImage(img, 0, 0);
+      g.setTransform(...tx.M);
+      g.drawImage(tx.img, 0, 0);
       g.restore();
+    };
+    if (!back) {
+      // color a little past every cut line (painted first, faces go on top), so a
+      // slightly outside cut shows color rather than white paper
+      const bleed = (side === 'front' ? 1.2 : 0.8) * k;
+      for (const L of lines) {
+        if (L.kind !== 'cut') continue;
+        const pl = lay.place[L.t];
+        if (!pl || pl.page !== page) continue;
+        const [a, b] = seg(L.t, L.k).map((p) => [p[0] * k, p[1] * k]);
+        const c = centroid(pl.pts).map((v) => v * k);
+        let nx = b[1] - a[1], ny = a[0] - b[0];
+        const nl = Math.hypot(nx, ny) || 1;
+        nx /= nl; ny /= nl;
+        if ((c[0] - a[0]) * nx + (c[1] - a[1]) * ny > 0) { nx = -nx; ny = -ny; }
+        const ex = (b[0] - a[0]) / (Math.hypot(b[0] - a[0], b[1] - a[1]) || 1) * bleed * 0.5;
+        const ey = (b[1] - a[1]) / (Math.hypot(b[0] - a[0], b[1] - a[1]) || 1) * bleed * 0.5;
+        paint(L.t, [[a[0] - ex, a[1] - ey], [b[0] + ex, b[1] + ey], [b[0] + ex + nx * bleed, b[1] + ey + ny * bleed], [a[0] - ex + nx * bleed, a[1] - ey + ny * bleed]]);
+      }
+      // the faces: their patch of the photo, a hair bigger than the face to hide seams
+      for (let t = 0; t < m.tris.length; t++) {
+        const pl = lay.place[t];
+        if (!pl || pl.page !== page) continue;
+        const dst = pl.pts.map((p) => [p[0] * k, p[1] * k]);
+        const cx = (dst[0][0] + dst[1][0] + dst[2][0]) / 3, cy = (dst[0][1] + dst[1][1] + dst[2][1]) / 3;
+        const grow = 0.45 * k;
+        paint(t, dst.map((p) => {
+          const dx = p[0] - cx, dy = p[1] - cy, l = Math.hypot(dx, dy) || 1;
+          return [p[0] + (dx / l) * grow, p[1] + (dy / l) * grow];
+        }));
+      }
     }
     // lines
-    const seg = (t, kk) => { const p = lay.place[t].pts; return [p[kk], p[(kk + 1) % 3]]; };
     g.lineCap = 'round';
     for (const L of lines) {
       const pl = lay.place[L.t];
       if (!pl || pl.page !== page) continue;
-      if (L.kind !== 'cut' && !folds) continue;
+      const fold = L.kind !== 'cut';
+      if (fold && (!folds || side === 'front')) continue;
       const [a, b] = seg(L.t, L.k);
       g.beginPath();
-      g.moveTo(a[0] * k, a[1] * k);
-      g.lineTo(b[0] * k, b[1] * k);
-      if (L.kind === 'cut') { g.setLineDash([]); g.strokeStyle = '#000'; g.lineWidth = 0.22 * k; }
-      else {
+      g.moveTo(X(a[0]), Y(a[1]));
+      g.lineTo(X(b[0]), Y(b[1]));
+      if (!fold) {
+        g.setLineDash([]);
+        if (side === 'all') { g.strokeStyle = '#000'; g.lineWidth = 0.22 * k; }
+        else if (side === 'front') { g.strokeStyle = 'rgba(0,0,0,.6)'; g.lineWidth = 0.14 * k; }
+        else { g.strokeStyle = '#b8bec6'; g.lineWidth = 0.15 * k; } // just the outline, for finding your way
+        g.stroke();
+        continue;
+      }
+      // seen from the back, a mountain fold is a valley fold
+      const kind = back ? (L.kind === 'mountain' ? 'valley' : 'mountain') : L.kind;
+      const dash = kind === 'mountain' ? [1.6 * k, 1 * k] : [1.6 * k, 0.7 * k, 0.3 * k, 0.7 * k];
+      g.setLineDash(dash);
+      if (!back) {
         g.strokeStyle = 'rgba(255,255,255,.85)';
         g.lineWidth = 0.2 * k;
-        g.setLineDash(L.kind === 'mountain' ? [1.6 * k, 1 * k] : [1.6 * k, 0.7 * k, 0.3 * k, 0.7 * k]);
         g.stroke();
         g.strokeStyle = 'rgba(0,0,0,.55)';
         g.lineWidth = 0.12 * k;
+      } else {
+        g.strokeStyle = 'rgba(0,0,0,.75)';
+        g.lineWidth = 0.16 * k;
       }
       g.stroke();
     }
     g.setLineDash([]);
-    if (labels) {
+    if (labels && side !== 'front') {
       g.font = `${2.3 * k}px DotGothic16, sans-serif`;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
@@ -398,7 +463,7 @@ export function planCraft(model, images, heightMM, { folds = true, labels = true
         const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
         const v = [c[0] - mid[0], c[1] - mid[1]], l = Math.hypot(...v) || 1;
         const off = Math.min(1.8, l * 0.45);
-        const x = (mid[0] + (v[0] / l) * off) * k, y = (mid[1] + (v[1] / l) * off) * k;
+        const x = X(mid[0] + (v[0] / l) * off), y = Y(mid[1] + (v[1] / l) * off);
         const txt = String(mk.n);
         const w = g.measureText(txt).width + 0.8 * k;
         g.fillStyle = 'rgba(255,255,255,.85)';

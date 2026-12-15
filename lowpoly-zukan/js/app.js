@@ -1695,10 +1695,15 @@ $('#gifClose').addEventListener('click', () => { $('#gifDone').hidden = true; })
 
 let craftItem = null, craftPlan = null, craftImages = null, craftTimer = 0, craftPDFFile = null;
 const craftOpts = (() => {
-  const d = { h: 60, folds: true, labels: true };
+  const d = { h: 60, folds: true, labels: true, side: 'all' };
   try { return { ...d, ...JSON.parse(localStorage.getItem('lpz-craft') || '{}') }; } catch { return d; }
 })();
 const saveCraftOpts = () => { try { localStorage.setItem('lpz-craft', JSON.stringify(craftOpts)); } catch {} };
+const SIDE_HINT = {
+  all: '片面印刷。でき上がりの表面に線と番号が見えます。',
+  back: '両面印刷（長い辺でとじる）。表は色だけ、線と番号はうら面に。でき上がりに線が見えません。家庭用プリンターの両面は1〜2mmずれることがあり、折り線は少しずれても形の角で自然に折れます。',
+};
+const craftPagesFor = (side) => (side === 'back' ? ['front', 'back'] : ['all']);
 const craftName = (it, ext) => `${titleOf(it)}-${craftOpts.h}mm.${ext}`.replace(/[\\/:*?"<>|\s]+/g, '_');
 
 async function openCraft(it) {
@@ -1709,6 +1714,8 @@ async function openCraft(it) {
   rangeFill($('#ctlCraftH'));
   $('#ctlCraftHOut').textContent = `${craftOpts.h}mm`;
   $('#ctlCraftFolds').checked = craftOpts.folds;
+  setRadio($('#ctlCraftSide'), craftOpts.side);
+  $('#craftSideHint').textContent = SIDE_HINT[craftOpts.side];
   $('#ctlCraftLabels').checked = craftOpts.labels;
   $('#craftPages').replaceChildren();
   craftImages = await imagesOf(it);
@@ -1723,7 +1730,18 @@ function replanCraft() {
   $('#craftInfo').textContent = `紙：A4 ${craftPlan.pages}枚・パーツ ${craftPlan.pieces}こ（${craftPlan.faces}面）${craftPlan.open ? `／形のすき間 ${craftPlan.open}か所（スライサーが自動で直します）` : ''}`;
   const box = $('#craftPages');
   box.replaceChildren();
-  for (let i = 0; i < craftPlan.pages; i++) box.append(craftPlan.draw(i, 72));
+  const sides = craftPagesFor(craftOpts.side);
+  for (let i = 0; i < craftPlan.pages; i++) {
+    for (const side of sides) {
+      if (side !== 'all') {
+        const cap = document.createElement('p');
+        cap.className = 'craft-page-cap';
+        cap.textContent = `${i + 1}枚目　${side === 'front' ? 'おもて' : 'うら（左右反転）'}`;
+        box.append(cap);
+      }
+      box.append(craftPlan.draw(i, 72, side));
+    }
+  }
 }
 
 function scheduleCraft() {
@@ -1740,6 +1758,15 @@ $('#ctlCraftH').addEventListener('input', (e) => {
   saveCraftOpts();
   scheduleCraft();
 });
+$('#ctlCraftSide').addEventListener('click', (e) => {
+  const b = e.target.closest('[role="radio"]');
+  if (!b) return;
+  craftOpts.side = b.dataset.v;
+  setRadio(e.currentTarget, craftOpts.side);
+  $('#craftSideHint').textContent = SIDE_HINT[craftOpts.side];
+  saveCraftOpts();
+  scheduleCraft();
+});
 $('#ctlCraftFolds').addEventListener('change', (e) => { craftOpts.folds = e.target.checked; saveCraftOpts(); scheduleCraft(); });
 $('#ctlCraftLabels').addEventListener('change', (e) => { craftOpts.labels = e.target.checked; saveCraftOpts(); scheduleCraft(); });
 $('#craftSTL').addEventListener('click', () => {
@@ -1753,10 +1780,14 @@ $('#craftPDF').addEventListener('click', async () => {
   await frame();
   try {
     const pages = [];
-    for (let i = 0; i < craftPlan.pages; i++) { pages.push(craftPlan.draw(i, 200)); await frame(); }
+    // double-sided: front, back, front, back… (each sheet's back follows its front)
+    for (let i = 0; i < craftPlan.pages; i++) {
+      for (const side of craftPagesFor(craftOpts.side)) { pages.push(craftPlan.draw(i, 200, side)); await frame(); }
+    }
     const blob = await toPDF(pages);
     craftPDFFile = new File([blob], craftName(craftItem, 'pdf'), { type: 'application/pdf' });
-    $('#craftDoneInfo').textContent = `A4 ${craftPlan.pages}枚・${(blob.size / 1024 / 1024).toFixed(1)}MB。印刷は「実際のサイズ（100%）」で。`;
+    const how = craftOpts.side === 'back' ? '「両面印刷・長い辺でとじる」「実際のサイズ（100%）」で印刷。' : '印刷は「実際のサイズ（100%）」で。';
+    $('#craftDoneInfo').textContent = `A4 ${craftPlan.pages}枚（${pages.length}ページ）・${(blob.size / 1024 / 1024).toFixed(1)}MB。${how}`;
     busy();
     $('#craftDone').hidden = false;
   } catch (e) {

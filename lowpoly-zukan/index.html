@@ -332,6 +332,14 @@
           <input id="ctlCraftH" type="range" min="30" max="150" step="5" value="60">
           <p id="craftSize" class="hint"></p>
         </div>
+        <div class="field">
+          <div class="field-head"><span id="craftSideLabel">折り線と番号</span></div>
+          <div class="segmented" role="radiogroup" aria-labelledby="craftSideLabel" id="ctlCraftSide">
+            <button type="button" role="radio" aria-checked="true" data-v="all">おもてに</button>
+            <button type="button" role="radio" aria-checked="false" data-v="back">うらに（両面）</button>
+          </div>
+          <p id="craftSideHint" class="hint"></p>
+        </div>
         <label class="check"><input id="ctlCraftFolds" type="checkbox" checked><span>折り線をかく</span></label>
         <label class="check"><input id="ctlCraftLabels" type="checkbox" checked><span>となりの番号をかく</span></label>
         <p id="craftInfo" class="meta"></p>
