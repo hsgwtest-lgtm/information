@@ -499,3 +499,4 @@ input[type="range"]::-moz-range-thumb { width: 16px; height: 28px; border-radius
   box-shadow: -4px 0 0 0 var(--night), 4px 0 0 0 var(--night), 0 -4px 0 0 var(--night), 0 4px 0 0 var(--night),
     8px 4px 0 0 var(--shade), 4px 8px 0 0 var(--shade);
 }
+.craft-page-cap { margin: 0 6px -12px; color: var(--paper); font-size: 16px; text-shadow: 2px 2px 0 rgba(0, 0, 0, .35); }
