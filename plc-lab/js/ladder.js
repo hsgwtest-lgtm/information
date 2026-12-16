@@ -94,6 +94,7 @@ class Ladder {
     this.g = { rl, rr, cw, ow, n, rh: this.o.compact ? 52 : 66, w: rl + rr + cw * n + ow, cy: 27 };
   }
   draw() {
+    if (this.hook) this.hook();
     this.metrics(); this.el.textContent = ''; this.refs = []; this.vis.clear(); if (this.io) this.io.disconnect();
     this.p.rungs.forEach((r, i) => { const s = document.createElement('section'); s.className = 'rung'; s.dataset.i = i; this.el.append(s); this.rung(i, s); if (this.io) this.io.observe(s); else this.vis.add(i); });
     if (this.o.edit) { const b = document.createElement('button'); b.className = 'addrung'; b.dataset.act = 'add'; b.type = 'button'; b.textContent = '＋ 回路を追加'; this.el.append(b); }
@@ -126,6 +127,7 @@ class Ladder {
         }
         const g = 6.5, nm = c.d || '？';
         s += `<g data-k="${id}">${ln(a, Y, m - g, Y, 'l')}${ln(m + g, Y, b, Y, 'r')}<rect class="ct" x="${m - g}" y="${Y - 10}" width="${2 * g}" height="20"/><path class="sy" d="M${m - g} ${Y - 10}V${Y + 10}M${m + g} ${Y - 10}V${Y + 10}${c.t === 'NC' ? `M${m - 10} ${Y + 10}L${m + 10} ${Y - 10}` : arrow(c.t, m, Y)}"/>${c.t === 'NO' ? '' : `<path class="sy2" d="${c.t === 'NC' ? `M${m - g + 1} ${Y + 8}L${m + g - 1} ${Y - 8}` : arrow(c.t, m, Y)}"/>`}`;
+        if (this.o.led && /^X/.test(nm)) s += `<circle class="il" cx="${(m + tw(nm, 13, 1) / 2 + 8).toFixed(1)}" cy="${y0 + 7.5}" r="4"/>`;
         s += c.d ? T(m, y0 + 12, 13, nm, 'dv', 1) : `<rect class="q" x="${m - 15}" y="${y0 + 0.5}" width="30" height="15" rx="3"/>${T(m, y0 + 12.5, 12, '？', 'qt', 1)}`;
         if (c.d && !this.o.compact) s += note(this.cm(c.d), m, Y + 24, cw - 4);
         s += `<text class="val" x="${m}" y="${Y + 34}" font-size="11"></text></g>`;
@@ -159,7 +161,7 @@ class Ladder {
     /* 監視用の参照 */
     box.querySelectorAll('g[data-k]').forEach(g => {
       const [y, x] = g.dataset.k.split(','), q = r.rows[+y];
-      const e = { y: +y, x: +x, L: g.querySelector('.l'), R: g.querySelector('.r'), B: g.querySelector('.ct'), V: g.querySelector('.val'), g, s: -1 };
+      const e = { y: +y, x: +x, L: g.querySelector('.l'), R: g.querySelector('.r'), B: g.querySelector('.ct'), V: g.querySelector('.val'), I: g.querySelector('.il'), g, s: -1 };
       if (x === 'o') { e.o = q.out; ref.outs.push(e); } else { e.c = q.cells[+x]; ref.cells.push(e); }
       const d = [];
       if (e.c) { if (CMP[e.c.t]) d.push(e.c.a, e.c.b); else if (/^(T|ST|C)\d/.test(e.c.d || '')) d.push(); }
@@ -185,35 +187,39 @@ class Ladder {
   }
   reveal(i) { const s = this.el.children[i]; if (s) s.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
   setErrs(e) { const old = new Set(this.errs.map(x => x.rung)); this.errs = e; new Set([...old, ...e.map(x => x.rung)]).forEach(i => this.redraw(i)); }
-  /* 通電表示。live=false で消灯 */
-  tick(plc, live, cursor) {
+  /* 通電表示。live=false で消灯。peek(X番号)=入力の状態（止まっている間も、入力の表示灯だけは点ける） */
+  tick(plc, live, cursor, peek) {
     if (!this.refs.length) return;
-    const slow = (this.n = (this.n || 0) + 1) % 5 === 0;
-    const by = this.by && this.byCode === plc.code ? this.by : (this.byCode = plc.code, this.by = new Map(plc.code.map(c => [c.i, c])));
+    const slow = (this.n = (this.n || 0) + 1) % 5 === 0, by = this.code(plc);
     this.vis.forEach(i => {
-      const f = this.refs[i], cr = live ? by.get(i) : null; if (!f) return;
-      const setc = (e, s, up) => { if (e.s !== s) { e.s = s; up(s); } };
-      f.cells.forEach(e => {
-        const k = cr && e.x < cr.C && e.y < cr.R ? e.y * cr.C + e.x : -1;
-        const s = k < 0 ? 0 : cr.inp[k] | (cr.on[k] << 1) | (cr.outp[k] << 2);
-        setc(e, s, () => { e.L && e.L.classList.toggle('p', !!(s & 1)); e.R && e.R.classList.toggle('p', !!(s & 4)); if (e.c.t !== 'H') e.g.classList.toggle('on', !!(s & 2)); });
-      });
-      f.outs.forEach(e => {
-        const o = cr && cr.outs.find(q => q.y === e.y), s = o && o.on ? 1 : 0;
-        setc(e, s, () => { e.L && e.L.classList.toggle('p', !!s); e.R && e.R.classList.toggle('p', !!s); e.g.classList.toggle('on', !!s); });
-      });
-      f.links.forEach(e => { let s = 0; if (cr && cr.links[e.c]) for (const L of cr.links[e.c]) if (e.y > L[0] && e.y <= L[1]) s = L[2]; setc(e, s, () => e.p.classList.toggle('p', !!s)); });
-      if (slow || cursor) [...f.cells, ...f.outs].forEach(e => {
-        if (!e.V || !e.w) return;
-        let t = '';
-        if (live && e.w.some(Boolean)) {
-          if (e.o && e.o.op === 'OUT') t = /^(T|ST)/.test(e.o.a[0]) ? (plc.tv[e.w[0].k][e.w[0].n] / 1000).toFixed(1) + '秒' : plc.rd(e.w[0]) + '回';
-          else { const u = [...new Set(e.w.filter(Boolean))]; t = u.length === 1 ? String(plc.rd(u[0])) : u.map(d => d.s + '=' + plc.rd(d)).join(' '); }
-        }
-        if (e.vt !== t) { if (e.o && t.length > 11 && t.length !== (e.vt || '').length) e.V.setAttribute('font-size', fit(t, 10, this.g.ow - 4, 1).toFixed(1)); e.vt = t; e.V.textContent = t; }
-      });
+      const f = this.refs[i]; if (!f) return; this.paint(f, live ? by.get(i) : null); if (slow || cursor) this.vals(f, plc, live);
+      if (this.o.led) f.cells.forEach(e => { if (!e.I) return; const v = !live && peek && peek(e.c.d) ? 1 : 0; if (e.i !== v) { e.i = v; e.I.classList.toggle('lit', !!v); } });
     });
     if (cursor !== this.cur0) { if (this.cur0 != null && this.el.children[this.cur0]) this.el.children[this.cur0].classList.remove('exec'); this.cur0 = cursor; if (cursor != null && this.el.children[cursor]) this.el.children[cursor].classList.add('exec'); }
+  }
+  code(plc) { return this.by && this.byCode === plc.code ? this.by : (this.byCode = plc.code, this.by = new Map(plc.code.map(c => [c.i, c]))); }
+  all(plc) { const by = this.code(plc); this.fresh(); this.refs.forEach((f, i) => { if (f) { this.paint(f, by.get(i)); this.vals(f, plc, true); } }); }      // 画面の外の行も含めて描く
+  fresh() { this.refs.forEach(f => f && [...f.cells, ...f.outs, ...f.links].forEach(e => { e.s = -1; })); }
+  paint(f, cr) {
+    const set = (e, s, up) => { if (e.s !== s) { e.s = s; up(s); } };
+    f.cells.forEach(e => {
+      const k = cr && e.x < cr.C && e.y < cr.R ? e.y * cr.C + e.x : -1;
+      set(e, k < 0 ? 0 : cr.inp[k] | (cr.on[k] << 1) | (cr.outp[k] << 2), s => { e.L && e.L.classList.toggle('p', !!(s & 1)); e.R && e.R.classList.toggle('p', !!(s & 4)); if (e.c.t !== 'H') e.g.classList.toggle('on', !!(s & 2)); });
+    });
+    f.outs.forEach(e => { const o = cr && cr.outs.find(q => q.y === e.y); set(e, o && o.on ? 1 : 0, s => { e.L && e.L.classList.toggle('p', !!s); e.R && e.R.classList.toggle('p', !!s); e.g.classList.toggle('on', !!s); }); });
+    f.links.forEach(e => { let s = 0; if (cr && cr.links[e.c]) for (const L of cr.links[e.c]) if (e.y > L[0] && e.y <= L[1]) s = L[2]; set(e, s, () => e.p.classList.toggle('p', !!s)); });
+  }
+  /* 時間・回数・数値の今の値 */
+  vals(f, plc, live) {
+    [...f.cells, ...f.outs].forEach(e => {
+      if (!e.V || !e.w) return;
+      let t = '';
+      if (live && e.w.some(Boolean)) {
+        if (e.o && e.o.op === 'OUT') t = /^(T|ST)/.test(e.o.a[0]) ? (plc.tv[e.w[0].k][e.w[0].n] / 1000).toFixed(1) + '秒' : plc.rd(e.w[0]) + '回';
+        else { const u = [...new Set(e.w.filter(Boolean))]; t = u.length === 1 ? String(plc.rd(u[0])) : u.map(d => d.s + '=' + plc.rd(d)).join(' '); }
+      }
+      if (e.vt !== t) { if (e.o && t.length > 11 && t.length !== (e.vt || '').length) e.V.setAttribute('font-size', fit(t, 10, this.g.ow - 4, 1).toFixed(1)); e.vt = t; e.V.textContent = t; }
+    });
   }
 }
 /* 机のモニタなどに描く小さなラダー */

@@ -2,6 +2,7 @@
 //   ・全課題：模範解答で合格し、解く前の回路では不合格になる
 //   ・説明の順番：課題で初めて使う記号や命令は、その章の「読む」の文章（図だけは不可）で説明している
 //   ・見本の回路：エラーなく読み込め、60秒動かしてもロボットや実習機がぶつからない
+//   ・スーパースロー：巻き戻して1行ずつ計算し直しても、ふつうの実行と同じ結果になり、説明の文に欠けがない
 //   ・保存の形：回路を文字にして戻しても、同じ回路になる
 //   ・オフライン：index.html が読むファイルが、すべて sw.js の一覧にある
 import fs from 'fs';
@@ -11,8 +12,8 @@ import { fileURLToPath } from 'url';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
-for (const f of ['plc', 'io', 'plant', 'sim', 'programs', 'terms1', 'terms2', 'terms3']) vm.runInThisContext(read(`js/${f}.js`), { filename: f });
-const { PLC, SIM, TERMS, SAMPLES } = globalThis;
+for (const f of ['plc', 'io', 'plant', 'sim', 'programs', 'terms1', 'terms2', 'terms3', 'flow']) vm.runInThisContext(read(`js/${f}.js`), { filename: f });
+const { PLC, SIM, TERMS, SAMPLES, FLOW } = globalThis;
 let bad = 0;
 const ng = (...a) => { bad++; console.log('NG', ...a); };
 
@@ -56,6 +57,29 @@ for (const s of SAMPLES) {
   if (p.pp.crashes || p.pp.drops || p.rb.err) ng(`見本「${s.name}」で設備の異常`, p.pp.crashes, p.pp.drops, p.rb.err);
 }
 
+let rows = 0;
+const geo = { rl: 11, rr: 9, cw: 80, ow: 100, rh: 66, w: 440, cy: 27 };
+const circuits = [...TERMS.flatMap((t) => t.b.filter((b) => b[0] === 'demo').map((b) => [`Term ${t.n} の図`, b[1].il, true])), ...SAMPLES.map((s) => [`見本「${s.name}」`, s.il, false, s.plant]), ...TERMS.flatMap((t) => t.m.map((m) => [`課題 ${m.id}`, m.ans, m.bench, m.plant]))];
+for (const [name, il, bench, plant] of circuits) {
+  const mk = () => { const s = new SIM.Sim(bench ? { bench: true } : { plant: JSON.parse(JSON.stringify(plant || {})) }); s.load(il); return s; };
+  const a = mk(), b = mk(), c = b.plc, snap = new FLOW.Snap(c), xs = [...new Set(il.match(/X\d+/g) || [])];
+  let seed = 11; const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  for (let k = 0; k < 900; k++) {
+    if (k % 41 === 0 && xs.length) { const x = xs[Math.floor(rnd() * xs.length)], v = rnd() < 0.6 ? 1 : 0; for (const s of [a, b]) if (bench || /^X[0-7]$/.test(x)) s.set(x, v); else s.fx[PLC.dev(x).n] = v; }
+    a.step();
+    snap.save(); c.scan(b.inputs(), 10); snap.back();                 // 1周だけ先読みして、巻き戻す
+    c.refreshIn(b.inputs()); c.begin(10); const wrote = new Set();
+    for (const r of c.code) {
+      const pre = r.outs.map((o, i) => FLOW.before(c, r, o, i)); c.exec(r); rows++;
+      const p = FLOW.route(r, geo), t = FLOW.words(c, r, p, pre, wrote); r.outs.forEach((o) => { if (o.op === 'OUT') wrote.add(o.a[0].s); });
+      if (/undefined|NaN|null|object/.test(t) || !Number.isFinite(p.end)) { ng(`${name} の回路${r.i + 1}の説明がおかしい`, t); k = 1e9; break; }
+      if (r.outs.some((o) => o.on) !== p.segs.some((s) => s.o != null)) { ng(`${name} の回路${r.i + 1}で、点がコイルに届く・届かないが合わない`); k = 1e9; break; }
+    }
+    c.refreshOut(); c.end(); b.tail();
+    if (['X', 'Y', 'M', 'T', 'ST', 'C', 'D', 'Z'].some((q) => a.plc.m[q].some((v, i) => v !== c.m[q][i]))) { ng(`${name}：スローで実行した結果が、ふつうの実行と違う（${k * 10}ms）`); break; }
+  }
+}
+
 const canon = (p) => JSON.stringify(p.rungs.map((r) => [r.note || '', r.head || '', r.rows.map((w) => [w.cells.map((c) => c && [c.t, c.d || null, c.a || null, c.b || null]), w.out && [w.out.op, w.out.a || null, w.out.k || null], w.v])]));
 for (const il of [...SAMPLES.map((s) => s.il), ...TERMS.flatMap((t) => t.m.flatMap((m) => [m.ans, m.tpl].filter(Boolean)))]) {
   const p = PLC.fromIL(il);
@@ -67,5 +91,5 @@ const need = [...read('index.html').matchAll(/(?:src|href)="\.\/([^"]+)"/g)].map
 for (const f of need) if (!list.has(f)) ng(`sw.js の一覧にない: ${f}`);
 for (const f of list) if (f && !fs.existsSync(path.join(root, f))) ng(`一覧にあるファイルがない: ${f}`);
 
-console.log(`${TERMS.length}ターム・${n}課題・見本${SAMPLES.length}本・オフライン用${list.size}ファイル：${bad ? bad + '件の問題' : '問題なし'}`);
+console.log(`${TERMS.length}ターム・${n}課題・見本${SAMPLES.length}本・スローで計算し直した行${rows}・オフライン用${list.size}ファイル：${bad ? bad + '件の問題' : '問題なし'}`);
 process.exit(bad ? 1 : 0);

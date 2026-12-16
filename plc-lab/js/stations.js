@@ -119,8 +119,10 @@ function panel(A) {
   es.position.set(0.30, -0.165, 0.014); face.add(es); s.es = es; touch(s, face, 0.18, 0.15, 0.12, 0.30, -0.165, 0.05, 'es');
   s.hmi = screen(0.352, 0.22, 384, 240, -0.265, 0.095, 0.0315); face.add(s.hmi.m);
   s.face = face;
+  /* 番号 → 部品の場所 [親, x, y, z]。スーパースローで、信号がどこから来てどこへ行くかを示すのに使う */
+  s.at = { X4: [face, -0.20, -0.155, 0.05], X7: [face, 0.30, -0.165, 0.08], Y4: [face, -0.40, -0.155, 0.04] }; U.forEach((u, i) => { s.at['X' + i] = [face, u, 0, 0.05]; s.at['Y' + i] = [face, u, 0.155, 0.05]; });
   touch(s, s.g, 1.15, 1.3, 0.7, 0, 0.65, 0);
-  s.focus = { t: [0, 1.04, 0.1], az: 0, el: 44, w: 1.18, h: 0.74 };
+  s.focus = { t: [0, 1.04, 0.1], az: 0, el: 44, w: 1.18, h: 0.74 }; s.sub = { lad: { t: [0, 1.075, 0.09], az: 0, el: 50, w: 1.06, h: 0.5 } };      // sub.lad：ラダー画面の低い窓に、動くところだけを大きく収める
   s.pin = [0, 1.46, 0]; s.size = [1.25, 0.8];
   return s;
 }
@@ -150,10 +152,11 @@ function cabinet(A) {
   };
   [1.565, 1.05, 0.64, 0.27].forEach(y => duct(0.98, 0.062, 0, y));
   for (const x of [-1, 1]) duct(0.062, 1.62, x * 0.52, 1.08);
-  const rail = y => k.box(0.96, 0.035, 0.012, 0, y, zb + 0.008, C.steel, { bin: 'metal', c: 0 });
-  const P = {};
-  const part = (id, x, y, w, h) => { P[id] = [x, y, w, h]; touch(s, s.g, w + 0.02, h + 0.04, 0.2, x, y, -0.02, 'part:' + id); };
-  const wires = (x0, x1, y, dir, n, hex) => { for (let i = 0; i < n; i++) { const x = x0 + (x1 - x0) * (n === 1 ? 0.5 : i / (n - 1)); k.cyl(0.0035, 0.055, x, y + dir * 0.02, zb + 0.06, Array.isArray(hex) ? hex[i % hex.length] : hex, { seg: 5, c: 0 }); } };
+  /* 機器ごとに、積んだ部品の範囲を控える（説明のとき、その機器だけを明るく描くため） */
+  const P = {}, R = {}; let at = null; const from = () => { at = k.mark(); }, grab = id => { R[id] = [at, k.mark()]; from(); };
+  const rail = y => { k.box(0.96, 0.035, 0.012, 0, y, zb + 0.008, C.steel, { bin: 'metal', c: 0 }); from(); };
+  const part = (id, x, y, w, h) => { if (!R[id]) grab(id); P[id] = [x, y, w, h]; touch(s, s.g, w + 0.02, h + 0.04, 0.2, x, y, -0.02, 'part:' + id); };
+  const wires = (x0, x1, y, dir, n, hex) => { for (let i = 0; i < n; i++) { const x = x0 + (x1 - x0) * (n === 1 ? 0.5 : i / (n - 1)); k.cyl(0.0035, 0.055, x, y + dir * 0.02, zb + 0.06, Array.isArray(hex) ? hex[i % hex.length] : hex, { seg: 5, c: 0 }); } from(); };
   /* 1段目：ブレーカ・サーキットプロテクタ・電源 */
   rail(1.76);
   k.box(0.13, 0.22, 0.10, -0.37, 1.76, zb + 0.06, C.dark); k.box(0.035, 0.06, 0.04, -0.37, 1.76, zb + 0.12, C.black); k.label(0.1, 0.04, -0.37, 1.84, zb + 0.1115, '漏電遮断器', { dpm: 900 });
@@ -177,7 +180,7 @@ function cabinet(A) {
     k.label(0.04, 0.155, x - 0.145, 1.369, zb + 0.1455, (g, w, h) => { g.fillStyle = '#fff'; g.font = h * 0.135 + 'px ' + FONT; g.textAlign = 'center'; g.textBaseline = 'middle'; rows.forEach((t, i) => g.fillText(t, w / 2, h * (i + 0.5) / 5)); }, { dpm: 1000 });
     for (let i = 0; i < 12; i++) { k.box(0.024, 0.07, 0.03, x - 0.151 + i * 0.0275, 1.19, zb + 0.145, '#4c5a58', { c: 0.003 }); k.cyl(0.007, 0.004, x - 0.151 + i * 0.0275, 1.185, zb + 0.162, C.steel, { ax: 'z', seg: 8, bin: 'metal', c: 0 }); }
   };
-  mod(-0.075, '入力 X', ['X0', 'X10', 'X20', 'X30', 'X40'], '#1d5fbf'); mod(0.30, '出力 Y', ['Y0', 'Y10', 'Y20', 'Y30', 'Y40'], '#c4441a');
+  mod(-0.075, '入力 X', ['X0', 'X10', 'X20', 'X30', 'X40'], '#1d5fbf'); mod(0.30, '出力 Y', ['Y0', 'Y10', 'Y20', 'Y30', 'Y40'], '#c4441a'); grab('plc');
   wires(-0.22, 0.07, 1.098, 1, 12, C.blue); wires(0.15, 0.45, 1.098, 1, 12, [C.blue, C.blue, C.blue, C.red]);
   s.led = new Leds(83, 0.02, 0.017, 0.006);
   s.ledX = []; s.ledY = [];
@@ -200,17 +203,29 @@ function cabinet(A) {
   /* 4段目：端子台 */
   rail(0.45);
   for (let i = 0; i < 34; i++) { const x = -0.44 + i * 0.0262, hx = i < 14 ? '#c9c6b8' : i < 26 ? '#8db6e6' : i < 32 ? '#c9c6b8' : '#8cc152'; k.box(0.0235, 0.13, 0.06, x, 0.45, zb + 0.04, hx, { c: 0.002 }); k.cyl(0.007, 0.004, x, 0.48, zb + 0.072, C.steel, { ax: 'z', seg: 8, bin: 'metal', c: 0 }); k.cyl(0.007, 0.004, x, 0.42, zb + 0.072, C.steel, { ax: 'z', seg: 8, bin: 'metal', c: 0 }); }
-  k.label(0.3, 0.03, 0, 0.355, zb + 0.02, '端子台 TB1', { dpm: 900 }); wires(-0.43, 0.42, 0.325, 1, 30, [C.blue, C.blue, C.yellow]); wires(-0.43, 0.42, 0.575, 1, 30, C.blue);
+  k.label(0.3, 0.03, 0, 0.355, zb + 0.02, '端子台 TB1', { dpm: 900 }); grab('tb'); wires(-0.43, 0.42, 0.325, 1, 30, [C.blue, C.blue, C.yellow]); wires(-0.43, 0.42, 0.575, 1, 30, C.blue);
   part('tb', 0, 0.45, 0.94, 0.15);
   /* 天井の照明と換気 */
   k.box(0.7, 0.03, 0.05, 0, y0 + H - 0.05, 0.1, '#fffbe6', { bin: 'glow' });
-  s.g.add(k.build());
+  const all = k.build(); s.g.add(all);
   touch(s, s.g, 1.3, 2.05, 0.6, 0, 1.0, 0.05);
   s.focus = { t: [0, 1.12, 0], az: 12, el: 10, w: 1.32, h: 1.75 };
   s.sub = { plc: { t: [-0.0, 1.325, 0], az: 0, el: 6, w: 1.0, h: 0.42 } };
-  s.parts = P;
+  /* 機器1つだけの明るい絵。ふだんは描かず、説明のときに暗くした画面へ重ねる（lab.js の spot） */
+  s.spot = {};
+  for (const id in P) {
+    const [x, y, w, h] = P[id], g = k.slice(all, ...R[id]); g.visible = false; s.g.add(g); s.spot[id] = g;
+    g.userData.light = () => { const q = glow(w, h); q.position.set(x, y, zb + 0.02); g.add(q); g.traverse(m => m.layers.set(1)); g.userData.light = null; };      // 初めて見るときに用意する
+    s.sub['p_' + id] = { t: [x, y, -0.08], az: 13 - x * 12, el: 9, w: w + 0.26, h: h + 0.17 };
+  }
   s.pin = [0, 2.22, 0]; s.size = [1.4, 0.7];
   return s;
+}
+/* 機器のうしろから漏れる、やわらかい光。四角の影だけを描き、明るさとして足す */
+function glow(w, h) {
+  const m = 0.12, k = Math.min(420, 360 / (Math.max(w, h) + 2 * m)), c = document.createElement('canvas'), W = c.width = Math.round((w + 2 * m) * k), H = c.height = Math.round((h + 2 * m) * k), g = c.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.shadowColor = '#b08c1c'; g.shadowBlur = m * k * 0.95; g.shadowOffsetX = 2 * W; g.fillStyle = '#fff'; const e = m * 0.62 * k; g.fillRect(e - 2 * W, e, W - 2 * e, H - 2 * e);
+  const t = new T.CanvasTexture(c); t.encoding = T.sRGBEncoding; return new T.Mesh(new T.PlaneGeometry(w + 2 * m, h + 2 * m), new T.MeshBasicMaterial({ map: t, blending: T.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false, fog: false }));
 }
 function docSheet(g, w, h) {       // 盤の扉に貼った展開接続図
   g.fillStyle = '#fbfaf4'; g.fillRect(0, 0, w, h); g.strokeStyle = '#30423b'; g.lineWidth = 1.5;

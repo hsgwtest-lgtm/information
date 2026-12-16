@@ -37,6 +37,10 @@ class Lab {
     const sun = this.sun = new T.DirectionalLight(0xfff1d8, 1.2); sun.position.set(-5.5, 10, 7.5); sun.target.position.set(0, 0, -0.8); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.018;
     Object.assign(sun.shadow.camera, { left: -5.4, right: 5.4, top: 5.2, bottom: -5.2, near: 2, far: 24 }); sc.add(sun, sun.target);
     this.pl = [[0.6, 2.9, 0.4, '#ffd9a0', 7], [2.0, 1.5, 1.6, '#8fc8ff', 2.6], [-2.35, 1.6, -2.6, '#ffe9bf', 2.6]].map(([x, y, z, c, d]) => { const p = new T.PointLight(c, 0, d, 1.6); p.position.set(x, y, z); sc.add(p); return p; });
+    /* 1つの機器だけを明るく残すための幕。光は、重ね描き用の層(1)にも当てる */
+    [this.hemi, sun, ...this.pl].forEach(l => l.layers.enable(1));
+    this.veil = { s: new T.Scene(), c: new T.OrthographicCamera(-1, 1, 1, -1, 0, 1), m: new T.MeshBasicMaterial({ color: lin('#04120d'), transparent: true, opacity: 0, depthTest: false, depthWrite: false, toneMapped: false }) };
+    const vq = new T.Mesh(new T.PlaneGeometry(2, 2), this.veil.m); vq.position.z = -0.5; this.veil.s.add(vq); this.fo = null;
     /* 部屋と設備 */
     const rm = this.room = G.ROOM.room(A); sc.add(rm.g);
     const put = (s, x, z, ry) => { s.g.position.set(x, 0, z); s.g.rotation.y = (ry || 0) * D2R; sc.add(s.g); this.st[s.id] = s; s.ry = ry || 0; return s; };
@@ -125,8 +129,18 @@ class Lab {
     for (const k in this.st) { const q = this.st[k], on = !h.includes(k); if (q.size) q.g.visible = on; if (q.foot) q.foot.forEach(m => { m.visible = on; }); }
     this.shown = view;
   }
+  /* 制御盤の機器を1つだけ明るく残し、まわりを暗くする。null で元へ戻す */
+  focus(id) {
+    const C = this.st.cab, f = this.fo; if ((f ? f.id : null) === (id || null)) return;
+    if (id) { const q = C.spot[id]; if (q.userData.light) q.userData.light(); for (const k in C.spot) C.spot[k].visible = k === id; C.led.m.layers[id === 'plc' ? 'enable' : 'disable'](1); this.fo = { id, u: f ? Math.min(f.u, 0.6) : 0, t: 0 }; } else f.id = null;
+    this.need = true;
+  }
   stepCam(dt) {
-    const g = this.goal;
+    const g = this.goal, f = this.fo;
+    if (f) {
+      const w = calm(); f.t += dt; f.u = clamp(f.u + (f.id ? dt / 0.6 : -dt / 0.3), 0, 1); if (w) f.u = f.id ? 1 : 0; f.p = f.id && !w && f.t > 0.5 && f.t < 2.9 ? Math.sin((f.t - 0.5) / 1.2 * Math.PI) ** 2 : 0;      // 寄ったあと、2回だけふわっと光る
+      if (f.u < 1 || f.t < 3) this.need = true; if (!f.id && !f.u) { const C = this.st.cab; for (const k in C.spot) C.spot[k].visible = false; this.fo = null; this.need = true; }
+    }
     if (this.shown !== this.view && (!g || g.u > 0.45)) this.curtain(this.view);
     if (g) {
       g.u = Math.min(1, g.u + dt / g.T);
@@ -140,6 +154,14 @@ class Lab {
     this.cam.updateMatrixWorld();
   }
   screenOf(st) { const s = this.st[st], v = new T.Vector3(...s.pin); s.g.localToWorld(v); v.project(this.cam); return [(v.x + 1) / 2 * this.vw, (1 - v.y) / 2 * this.vh, v.z]; }
+  /* 番号 → その部品が画面のどこに見えているか。見えていなければ null */
+  at(d) {
+    for (const id in this.st) {
+      const s = this.st[id], q = s.at && s.at[d]; if (!q) continue; if (!s.g.visible) return null;
+      const v = q[0].localToWorld(new T.Vector3(q[1], q[2], q[3])).project(this.cam), x = (v.x + 1) / 2 * this.vw, y = (1 - v.y) / 2 * this.vh; return v.z < 1 && x > 6 && x < this.vw - 6 && y > 6 && y < this.vh - 6 ? [x, y] : null;
+    }
+    return null;
+  }
   /* 触れた物を返す {station, act} */
   pick(x, y) {
     this.ray.setFromCamera(new T.Vector2(x / this.vw * 2 - 1, 1 - y / this.vh * 2), this.cam);
@@ -196,7 +218,13 @@ class Lab {
     this.vw = w; this.vh = h; this.pr = this.dpr; this.r.setPixelRatio(this.dpr); this.r.setSize(w, h, false); this.cv.style.width = w + 'px'; this.cv.style.height = h + 'px';
     this.stepCam(0); this.render();
   }
-  render() { this.r.render(this.scene, this.cam); this.need = false; }
+  render() { this.r.render(this.scene, this.cam); if (this.fo && this.fo.u > 0) this.spot(this.fo); this.need = false; }
+  spot(f) {
+    const r = this.r, s = this.scene, bg = s.background, ex = r.toneMappingExposure; this.veil.m.opacity = 0.64 * f.u;
+    r.autoClear = false; r.shadowMap.autoUpdate = false; r.render(this.veil.s, this.veil.c); r.clearDepth();
+    s.background = null; r.toneMappingExposure = ex * (1 + f.u * (0.12 + 0.45 * (f.p || 0))); this.cam.layers.set(1); r.render(s, this.cam); this.cam.layers.set(0);
+    s.background = bg; r.toneMappingExposure = ex; r.shadowMap.autoUpdate = true; r.autoClear = true;
+  }
 }
 G.Lab = Lab;
 })(window);

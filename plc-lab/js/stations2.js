@@ -86,9 +86,11 @@ function line(A) {
   const beam = new T.MeshBasicMaterial({ color: '#ff3b2f', transparent: true, opacity: 0.55, blending: T.AdditiveBlending, depthWrite: false });
   s.beams = [[sx(S.in), 0.05], [sx(S.insp), 0.05], [sx(S.end) - 0.03, 0.05], [sx(S.insp) + 0.055, 0.122]].map(([x, h]) => { const m = new T.Mesh(new T.BoxGeometry(0.004, 0.004, w + 0.1), beam); m.position.set(x, TOP + h, 0.01); s.g.add(m); return m; });
   s.works = new Works(s.g, A);
+  const mot = [s.g, x1 - 0.24, TOP - 0.16, 0.36], cyl = [s.g, rx, TOP + 0.1, -0.3]; s.at = { X10: [s.g, sx(S.in), TOP + 0.09, lz], X11: [s.g, sx(S.insp), TOP + 0.09, lz], X12: [s.g, sx(S.end) - 0.03, TOP + 0.09, lz], X13: [s.g, sx(S.insp) + 0.055, TOP + 0.16, lz], X14: [s.g, rx + 0.02, TOP + 0.11, -0.25], X15: [s.g, rx + 0.02, TOP + 0.11, -0.39], X16: mot, X17: [s.g, fx, TOP + 0.3, 0.08], Y10: mot, Y11: mot, Y12: cyl, Y13: [s.g, fx, TOP + 0.145, 0.11] };
   touch(s, s.g, LEN * 0.9, 0.7, 0.6, xc - 0.12, TOP - 0.1, 0);
   touch(s, s.g, 0.24, 0.8, 0.3, fx, TOP + 0.4, 0, 'feed');
-  s.focus = { t: [xc + 0.02, TOP - 0.06, 0.1], az: 0, el: 36, w: 2.62, h: 1.2 };
+  touch(s, s.g, 0.2, 0.2, 0.36, x1 - 0.24, TOP - 0.17, 0.32, 'jog8'); touch(s, s.g, 0.14, 0.14, 0.26, rx, TOP + 0.08, -0.32, 'jog10');
+  s.focus = { t: [xc + 0.02, TOP - 0.06, 0.1], az: 0, el: 36, w: 2.62, h: 1.2 }; s.sub = { lad: { t: [xc + 0.01, TOP + 0.05, 0.04], az: 0, el: 34, w: 2.6, h: 0.72 } };
   s.pin = [sx(S.insp) + 0.1, TOP + 0.42, 0]; s.size = [2.7, 0.75]; s.off = [xc, 0];
   return s;
 }
@@ -158,7 +160,8 @@ function robot(A) {
   s.J = J;
   s.eye = new Lamp(lathe([[0.03, 0], [0.03, 0.012], [0.02, 0.02], [0, 0.021]], 18), '#ffb13b', 0.22); s.eye.at(0.02, R.ped + 0.525, 0.03); j1.add(s.eye.mesh);
   touch(s, s.g, 0.95, 1.5, 0.95, R.x + 0.02, 0.75, R.z + 0.05); touch(s, s.g, 0.7, 0.5, 1.6, P.x, 0.5, P.z + 0.5);
-  s.focus = { t: [0.42, 0.80, 0.05], az: -24, el: 27, w: 1.95, h: 1.5 };
+  s.focus = { t: [0.42, 0.80, 0.05], az: -24, el: 27, w: 1.95, h: 1.5 }; s.sub = { lad: { t: [0.42, 0.88, 0.05], az: -24, el: 30, w: 1.8, h: 1.12 } };
+  const box = [s.g, 1.28, 0.44, -0.55], pl = [s.g, P.x, P.top + 0.02, P.z]; s.at = { X5: [door, 0, 0.9, 0.68], X33: [j6, 0.16, 0, 0], X35: pl, Y32: pl }; for (const n of ['X30', 'X31', 'X32', 'X34', 'X36', 'Y30', 'Y31', 'Y34', 'Y35', 'Y36']) s.at[n] = box; [['Y6', 0], ['Y7', 1], ['Y5', 2]].forEach(([n, i]) => { s.at[n] = [s.g, fx0, fh + 0.234 + i * 0.116, fz]; });
   s.pin = [R.x + 0.05, 1.78, R.z]; s.size = [2.0, 2.2]; s.off = [0.72, -0.02];
   return s;
 }
@@ -191,8 +194,9 @@ function pneu(A) {
   s.led = new Leds(9, 0.012, 0.01, 0.012); s.ls = [s.led.add(q.ax, yb + 0.446, -0.11, '#ff4a3d', '#5a2f2b'), s.led.add(q.bx, yb + 0.446, -0.11, '#ff4a3d', '#5a2f2b')]; s.ly = [0, 1, 2].map(i => s.led.add(-0.08 + i * 0.08, yb + 0.118, 0.145, '#ffae2b', '#5c4b2b')); s.g.add(s.led.m);
   s.led2 = new Leds(2, 0.018, 0.01, 0.012); s.lv = [s.led2.add(0.044, yb + 0.455, -0.03, '#ff4a3d', '#5a2f2b'), s.led2.add(0.044, yb + 0.345, -0.03, '#ff4a3d', '#5a2f2b')]; car.add(s.led2.m);
   for (let i = 0; i < 3; i++) touch(s, s.g, 0.078, 0.12, 0.12, -0.08 + i * 0.08, yb + 0.075, 0.17, 'valve' + i);
+  s.at = { X20: [s.g, q.ax, yb + 0.446, -0.11], X21: [s.g, q.bx, yb + 0.446, -0.11], X22: [car, 0.044, yb + 0.455, -0.03], X23: [car, 0.044, yb + 0.345, -0.03], X24: [hd, 0, 0, 0], X25: [s.g, q.ax, yb + 0.06, 0.06], X26: [s.g, q.bx, yb + 0.06, 0.06], X27: [s.g, -0.45, yb + 0.13, 0.16] }; for (let i = 0; i < 3; i++) s.at['Y2' + i] = [s.g, -0.08 + i * 0.08, yb + 0.11, 0.165];
   touch(s, s.g, 1.1, 1.3, 0.6, 0, 0.66, 0);
-  s.focus = { t: [0, yb + 0.22, 0], az: -14, el: 24, w: 1.06, h: 0.72 }; s.pin = [0, yb + 0.72, 0]; s.size = [1.35, 0.8];
+  s.focus = { t: [0, yb + 0.22, 0], az: -14, el: 24, w: 1.06, h: 0.72 }; s.sub = { lad: { t: [0, yb + 0.24, 0], az: -14, el: 24, w: 1.04, h: 0.56 } }; s.pin = [0, yb + 0.72, 0]; s.size = [1.35, 0.8];
   return s;
 }
 
@@ -217,9 +221,10 @@ function tank(A) {
   const wm = new T.MeshStandardMaterial({ color: lin('#2f9fd0'), transparent: true, opacity: 0.62, roughness: 0.1, envMap: MAT.satin.envMap, envMapIntensity: 0.9 }); const wt = new T.Mesh(new T.CylinderGeometry(r - 0.006, r - 0.006, 1, 40, 1, false), wm); wt.renderOrder = 4; s.g.add(wt); s.water = wt; s.th = h; s.ty = y0;
   const st = new T.Mesh(new T.CylinderGeometry(0.011, 0.013, 1, 10), new T.MeshStandardMaterial({ color: lin('#8fd4ee'), transparent: true, opacity: 0.75, roughness: 0.1 })); s.g.add(st); s.stream = st; s.sy = y0 + h + 0.05;
   const vh = new T.Group(), v = mesh(chamferBox(0.016, 0.016, 0.12, 0.004), C.blue); v.position.z = 0.04; vh.add(v); vh.position.set(-0.02, 0.55, 0.22); s.g.add(vh); s.valve = vh; touch(s, s.g, 0.2, 0.2, 0.3, -0.02, 0.52, 0.26, 'drain');
+  s.at = { X40: [s.g, -r - 0.035, y0 + h * 0.25, 0.06], X41: [s.g, -r - 0.035, y0 + h * 0.75, 0.06], Y40: [s.g, 0.48, 0.24, 0.08], Y41: [s.g, -0.02, 0.5, 0.26] };
   s.meter = screen(0.2, 0.075, 160, 60, 0.40, y0 + 0.315, 0.2165); s.g.add(s.meter.m);
   touch(s, s.g, 1.0, 1.4, 0.7, 0.08, 0.72, 0);
-  s.focus = { t: [0.06, 0.86, 0], az: -10, el: 16, w: 1.12, h: 1.2 }; s.pin = [0.05, 1.62, 0]; s.size = [1.15, 0.9]; s.off = [0.08, 0];
+  s.focus = { t: [0.06, 0.86, 0], az: -10, el: 16, w: 1.12, h: 1.2 }; s.sub = { lad: { t: [0.1, 0.94, 0], az: -10, el: 14, w: 1.1, h: 0.86 } }; s.pin = [0.05, 1.62, 0]; s.size = [1.15, 0.9]; s.off = [0.08, 0];
   return s;
 }
 
