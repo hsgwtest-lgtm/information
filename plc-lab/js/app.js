@@ -233,7 +233,7 @@ V.mon = () => {
 };
 
 /* ================= 学習 ================= */
-const qOk = t => (S.d.terms[t.n] || {}).quiz === t.q.length, mOk = m => !!(S.d.ms[m.id] && S.d.ms[m.id].ok);
+const qOk = t => { const r = S.d.terms[t.n] || {}; return !!r.pass || r.quiz === t.q.length; }, mOk = m => !!(S.d.ms[m.id] && S.d.ms[m.id].ok);
 const stampDate = s => { if (s) return s; const d = new Date(); return `'${String(d.getFullYear()).slice(2)}.${d.getMonth() + 1}.${d.getDate()}`; };
 function passTerm(t) { const r = S.term(t.n); if (!r.pass && qOk(t) && t.m.every(m => m.ch || mOk(m))) { r.pass = stampDate(); S.save(); boardDraw(); return true; } return false; }
 V.learn = () => {
@@ -301,10 +301,12 @@ let pinE = [], pinK = '';
 function pins() { const c = lab.cur, k = [c.az, c.el, c.d, c.t.x, c.t.z, lab.W, lab.H].map(v => v.toFixed(2)).join(); if (k === pinK) return; pinK = k; for (const q of pinE) { const [x, y] = lab.screenOf(q[1]), w = q[2] || (q[2] = q[0].offsetWidth); q[0].style.transform = `translate(${clamp(x - w / 2, 4, lab.W - w - 4).toFixed(1)}px,${clamp(y - 30, 56, lab.H - 130).toFixed(1)}px)`; } }
 
 /* ================= 毎フレーム ================= */
-let last = 0, secT = 0, fpsN = 0, fpsT = 0;
+let last = 0, secT = 0, fpsN = 0, fpsT = 0, drew = false;
 function frame(t) {
-  requestAnimationFrame(frame); const dt = Math.min(60, t - last || 16); last = t; if (document.hidden) return; advance(dt); if (cur.tick) cur.tick(dt);
-  if (lab && !covered) { lab.stepCam(dt / 1000); lab.sync(sim, dt); screens(dt); if (lab.need) { lab.render(); fpsN++; } if (cur.name === 'home') pins(); fpsT += dt; if (fpsT > 2500) { if (fpsN > 20 && fpsN / fpsT * 1000 < 34 && lab.dpr > 1) { lab.dpr = Math.max(1, lab.dpr - 0.35); lab.size(lab.cutv); } fpsN = 0; fpsT = 0; } if ((secT += dt) > 5000) { secT = 0; lab.room.tickClock(); lab.need = true; } }
+  requestAnimationFrame(frame); const gap = t - last, dt = Math.min(60, gap || 16); last = t; if (document.hidden) return; advance(dt); if (cur.tick) cur.tick(dt);
+  if (lab && !covered) { lab.stepCam(dt / 1000); lab.sync(sim, dt); screens(dt); const draw = lab.need; if (draw) { lab.render(); if (drew && gap < 250) { fpsN++; fpsT += gap; } } drew = draw; if (cur.name === 'home') pins();
+    if (fpsN >= 120) { if (fpsN / fpsT * 1000 < 22 && lab.dpr > 1) { lab.dpr = Math.max(1, lab.dpr - 0.25); lab.size(lab.cutv); } fpsN = 0; fpsT = 0; }      // 続けて描いたコマの間隔だけで測る。省電力の30コマでは下げない
+    if ((secT += dt) > 5000) { secT = 0; lab.room.tickClock(); lab.need = true; } }
 }
 function advance(dt) {
   acc += dt; let n = 0; while (acc >= 10 && n < 12) { acc -= 10; n++; if (slow && sim.plc.run) { sim.plant.step(0.01, sim.outputs(), sim.plc.m.D); sim.ms += 10; } else sim.step(); record(); } if (n >= 12) acc = 0; if (slow && sim.plc.run) slowStep(dt);
