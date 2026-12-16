@@ -2,17 +2,19 @@
 (function (G) {
 'use strict';
 const solo = !!(navigator.standalone || (G.matchMedia && matchMedia('(display-mode: standalone)').matches));
-const { $, $$, el, tube, rich, icon, pbHtml, wire, Stage, lesson, resultHtml, resultChart, Palette, esc } = G.UI;
+const { $, $$, el, tube, rich, icon, pbHtml, wire, Slow, Stage, lesson, resultHtml, resultChart, Palette, esc } = G.UI;
 const { fromIL, pack, unpack, check, emptyRung, widen, clone, dev, oct } = G.PLC, { Ladder, EDIT, thumb } = G.LAD, { Sim } = G.SIM, S = G.STORE, O = G.PLANT.O;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v)), smp = id => G.SAMPLES.find(s => s.id === id), TM = G.TERMS, SND = G.SND;
 const MIS = {}; TM.forEach(t => t.m.forEach(m => { m.term = t; MIS[m.id] = m; }));
 const NAME = { panel: '操作盤', cab: '制御盤', line: 'コンベア', robot: 'ロボットセル', pp: '空圧実習機', tank: '水槽', pc: 'パソコン', board: '学習モード', shelf: '資料棚' };
 let rec = null, recR = null, hist = null; const ROBS = ['X12', 'Y30', 'X31', 'X32', 'X33'];
-let lab = null, sim, ws, cur = null, stack = [], ratio = 0.5, acc = 0, slow = null, toastT = 0, evN = 0, lastY = new Uint8Array(64), wide = false;
+let lab = null, sim, ws, cur = null, stack = [], ratio = 0.5, acc = 0, flow = null, byHand = -9e9, toastT = 0, evN = 0, lastY = new Uint8Array(64), wide = false;
 const view = $('#view'), sheet = $('#sheet');
 
 /* ================= プログラムの入れ替え ================= */
-function newSim(opt) { sim = new Sim({ plant: opt }); rec = new G.CHART.Live(null, (ws && ws.sig) || ['X0'], 12000, x => (ws.prog.cm && ws.prog.cm[x]) || G.IO.short(x)); recR = new G.CHART.Live(null, ROBS, 12000); hist = { t: [], l: [], m: [], s: [] }; evN = 0; lastY.fill(0); slow = null; if (lab) { lab.st.line.works.sync([]); lab.need = true; } }
+/* スーパースローの最中なら終える。プログラムや設備を入れ替える前に呼ぶ */
+const endSlow = () => { if (flow) Slow.now.o.off(); };
+function newSim(opt) { endSlow(); sim = new Sim({ plant: opt }); rec = new G.CHART.Live(null, (ws && ws.sig) || ['X0'], 12000, x => (ws.prog.cm && ws.prog.cm[x]) || G.IO.short(x)); recR = new G.CHART.Live(null, ROBS, 12000); hist = { t: [], l: [], m: [], s: [] }; evN = 0; lastY.fill(0); tapOff.clear(); if (lab) { lab.st.line.works.sync([]); lab.need = true; } }
 const copyOpt = o => JSON.parse(JSON.stringify(o || {}));
 function open(w, go) { ws = Object.assign({ undo: [], redo: [], live: false }, w); newSim(copyOpt(ws.plant)); if (go !== false) write(true); }
 function openSample(id) { const s = smp(id); open({ kind: 'sample', id, name: s.name, st: s.st, sig: s.sig, plant: s.plant, trend: s.trend, desc: s.desc, prog: fromIL(s.il) }); return s; }
@@ -24,10 +26,10 @@ function write(quiet) {
   const e = check(ws.prog), bad = e.filter(x => x.level === 'error'); ws.errs = e;
   if (bad.length) { if (!quiet) { toast(`回路${bad[0].rung + 1}：${bad[0].msg}`, 1); SND.bad(); } return false; }
   if (ws.prog.rungs.every(G.PLC.rungEmpty)) { if (!quiet) toast('まだ回路がありません。マスをタップして接点を置きます'); sim.plc.load(ws.prog); return false; }
-  sim.plc.stop(); sim.plc.load(ws.prog); sim.plc.start(); slow = null; ws.live = true; SND.relay(); runBtn(); return true;
+  endSlow(); sim.plc.stop(); sim.plc.load(ws.prog); sim.plc.start(); ws.live = true; SND.relay(); runBtn(); return true;
 }
 function toast(t, e) { const b = $('#toast'); b.innerHTML = rich(t); b.className = 'on' + (e ? ' e' : ''); clearTimeout(toastT); toastT = setTimeout(() => { b.className = ''; }, 3600); }
-function runBtn() { const b = $('#run'); b.setAttribute('aria-pressed', sim.plc.run); b.lastElementChild.textContent = sim.plc.run ? (slow ? 'スロー' : 'RUN') : 'STOP'; b.classList.toggle('err', !!sim.plc.err); }
+function runBtn() { const b = $('#run'); b.setAttribute('aria-pressed', sim.plc.run); b.lastElementChild.textContent = sim.plc.run ? (flow ? 'スロー' : 'RUN') : 'STOP'; b.classList.toggle('err', !!sim.plc.err); }
 
 /* ================= 画面の行き来 ================= */
 const V = {};
@@ -39,22 +41,28 @@ function show(name, p, y) {
   cur = Object.assign({ name, p }, V[name](p) || {});
   const H = name === 'home'; sheet.hidden = H && !!lab; $('#dock').classList.toggle('off', !H || !lab); $('#pins').classList.toggle('off', !H || !lab); $('#back').hidden = H; $('#brand').hidden = !H; $('#hint').classList.toggle('off', !H || !lab || !!S.d.hinted);
   $('#back span').textContent = stack.length ? '戻る' : '実験室';
-  if (!H) ratio = cur.h || 0.5; layout(); if (lab) lab.go(cur.cam || 'home'); if (cur.sc && y) cur.sc.scrollTop = y;
+  if (!H) ratio = cur.h || 0.5; layout(); if (lab) { lab.go(cur.cam || 'home'); lab.focus(cur.part || null); } if (cur.sc && y) cur.sc.scrollTop = y;
   cur.sc || view.scrollTo(0, 0); if (H) drawDock();
 }
 function layout() {
   const W = innerWidth, H = innerHeight, top = $('#top').offsetHeight || 48; wide = W >= 820 || (W > H * 1.1 && H < 560); document.body.classList.toggle('wide', wide);
   let i = { t: wide ? 26 : top, r: 0, b: wide ? 12 : 84, l: 0 }; const R = document.documentElement.style; R.setProperty('--sh-r', '0px');
   if (cur && (cur.name !== 'home' || !lab)) { if (wide) { const w = !lab ? Math.min(W - 24, 860) : Math.round(clamp(W * (ratio > 0.9 ? 0.54 : 0.44), 350, ratio > 0.9 ? 720 : 600)); R.setProperty('--sh-w', w + 'px'); R.setProperty('--sh-r', w + 'px'); i = { t: 12, r: w, b: 8, l: 0 }; } else { const h = Math.round(ratio > 0.9 || !lab ? H - top - 6 : H * ratio); R.setProperty('--sh-h', h + 'px'); i = { t: top, r: 0, b: h, l: 0 }; } }
+  const ops = $('#ops'), op = !!(lab && cur && cur.ops && (wide || H - i.b - top > 112)), ob = op ? 62 : 0, sb = i.b; ops.hidden = !op; document.body.classList.toggle('opson', op && !wide); i.b += ob;      // 操作列のぶん、設備を上へ寄せる
   covered = !wide && cur && cur.name !== 'home' && ratio > 0.9;
-  if (lab) { const ch = lab.W !== W || lab.H !== H; if (ch) lab.resize(W, H, i); if (JSON.stringify(lab.inset) !== JSON.stringify(i)) lab.refit(i, !ch); const h = cur && cur.name === 'home'; lab.cut(h ? 0 : i.r, h || covered ? 0 : i.b, !ch && !dragging); }
+  if (lab) { const ch = lab.W !== W || lab.H !== H; if (ch) lab.resize(W, H, i); if (JSON.stringify(lab.inset) !== JSON.stringify(i)) lab.refit(i, !ch); const h = cur && cur.name === 'home'; lab.cut(h ? 0 : i.r, h || covered ? 0 : sb, !ch && !dragging); }
 }
 let covered = false, dragging = false, fresh = false;
 /* パネルの高さ：つまみのドラッグ */
-{ const g = $('#grab'); let y0 = 0, r0 = 0, mv = 0; g.addEventListener('pointerdown', e => { y0 = e.clientY; r0 = ratio; mv = 0; dragging = true; g.setPointerCapture(e.pointerId); sheet.style.transition = 'none'; }); g.addEventListener('pointermove', e => { if (!y0) return; const d = y0 - e.clientY; if (Math.abs(d) > 4) mv = 1; ratio = clamp(r0 + d / innerHeight, 0.24, 0.89); layout(); }); g.addEventListener('pointerup', () => { if (!y0) return; y0 = 0; dragging = false; sheet.style.transition = ''; if (!mv) { ratio = ratio > 0.6 ? 0.42 : 0.72; layout(); } }); }
+{ const g = $('#grab'); let y0 = 0, r0 = 0, mv = 0; g.addEventListener('pointerdown', e => { y0 = e.clientY; r0 = ratio; mv = 0; dragging = true; g.setPointerCapture(e.pointerId); sheet.style.transition = $('#ops').style.transition = 'none'; }); g.addEventListener('pointermove', e => { if (!y0) return; const d = y0 - e.clientY; if (Math.abs(d) > 4) mv = 1; ratio = clamp(r0 + d / innerHeight, 0.24, 0.89); layout(); }); g.addEventListener('pointerup', () => { if (!y0) return; y0 = 0; dragging = false; sheet.style.transition = $('#ops').style.transition = ''; if (!mv) { ratio = ratio > 0.6 ? 0.42 : 0.72; layout(); } }); }
 
 /* ================= 共通の部品 ================= */
-const setX = (x, v) => { sim.set(x, v); if (lab) lab.need = true; }, getX = x => sim.on(x);
+const tapT = new Map(), tapOff = new Map();      // 素早いタップでも、必ず数スキャンは押したことにする
+const setX = (x, v) => {
+  const pb = /^X[0-3]$/.test(x); if (lab) lab.need = true;
+  if (flow && pb) return flow.input(x, v); if (!pb) return sim.set(x, v); if (v) { tapT.set(x, sim.ms); tapOff.delete(x); return sim.set(x, 1); }
+  if (sim.ms - tapT.get(x) < 50) tapOff.set(x, tapT.get(x) + 50); else sim.set(x, 0);
+}, getX = x => sim.on(x);      // スローの間、押しボタンは「変化を見せ終えるまで押したまま」にする
 function strip(list, extra) {            // 手元の押しボタンの列
   const b = el(`<div class="strip ${list.length + (extra || []).length > 7 ? 'many' : ''}">${list.map(x => (x === 'X7' ? '<button type="button" class="pb" data-es="1" style="--pc:#d7332a"><i></i>X7<em>非常停止</em></button>' : pbHtml(x, { tg: x === 'X4' || x === 'X5' }))).join('')}${(extra || []).map(([k, c, t, s]) => `<button type="button" class="pb sq" data-x="${k}" style="--pc:${c}"><i></i>${t}<em>${s}</em></button>`).join('')}</div>`);
   const up = wire(b, setX, getX), es = $('[data-es]', b); if (es) es.onclick = () => { SND.wake(); SND.thud(); sim.set('X7', sim.plant.es ? 1 : 0); es.classList.toggle('on', !!sim.plant.es); };
@@ -93,7 +101,7 @@ V.st = p => {
   }
   if (id === 'cab') {
     lead('電源・PLC・リレー・インバータが入った箱です。中の機器に触れると、説明が出ます。');
-    add(menu([['loop', 'PLCに寄って、スキャンを見る', '1行ずつ計算するようすを、ゆっくり再生します', () => go('plc')], ['chart', '入出力を監視する', 'ON/OFFと数値の一覧。強制ON/OFFもここで', () => go('mon')], ['ladder', 'いま動いているラダー', esc(ws.name), () => go('lad', { mon: 1 })]]));
+    add(menu([['loop', 'PLCに寄って、スキャンを見る', '信号が伝わるようすを、スーパースローで見ます', () => go('plc')], ['chart', '入出力を監視する', 'ON/OFFと数値の一覧。強制ON/OFFもここで', () => go('mon')], ['ladder', 'いま動いているラダー', esc(ws.name), () => go('lad', { mon: 1 })]]));
     h3('中の機器'); add(menu(Object.entries(G.REF.PART).map(([k, q]) => ['cube', q[0], '', () => part(k)]), 1));
   }
   if (id === 'line') {
@@ -129,22 +137,36 @@ function trend(v, T) { const w = el('<div><canvas style="width:100%;background:v
 function record() {                      // チャート用の記録（10msごと）
   rec.sample(sim); recR.sample(sim); if (sim.ms % 200) return; const d = hist, D = sim.plc.m.D; d.t.push(sim.ms); d.l.push(sim.plant.tk.level); d.m.push(sim.plant.tk.pump * 100); d.s.push(D[10] ? D[10] / 40 : -9); if (d.t.length > 300) for (const q in d) d[q].shift();
 }
-function part(k) { const q = G.REF.PART[k]; modal(`<h2>${esc(q[0])}</h2><p>${esc(q[1])}</p><div class="note" style="margin-top:12px"><b class="t">現場では</b>${esc(q[2])}</div><div class="row"><button type="button" class="btn" data-close>閉じる</button></div>`); }
-
-/* PLCのスロースキャン */
-V.plc = p => {
-  const v = page(0.6, 'cab/plc'); if (p.demo) openSample('hold'); v.sc.innerHTML = head('PLC') + '<p class="lead0">LEDが点いている番号が、いまONの入出力です。スローにすると、取込み・演算・出力の3つの段階に分けて動きます。</p><div class="seg"><button type="button" data-s="0">ふつう</button><button type="button" data-s="1">スロー</button></div><p class="cap now" style="min-height:1.7em;font-weight:700"></p>';
-  const [sb, su] = strip(['X0', 'X1', 'X2', 'X3']); v.sc.append(sb); const box = el('<div></div>'); v.sc.append(box); const L = new Ladder(box, { compact: 1, scroll: v.sc }); L.set(ws.prog);
-  const B = $$('.seg button', v.sc), set = s => { slow = s ? { ph: 0, i: 0, t: 0, dt: 0 } : null; if (s && !sim.plc.run) sim.plc.start(); B.forEach(b => b.classList.toggle('on', +b.dataset.s === s)); runBtn(); }; B.forEach(b => { b.onclick = () => { SND.click(); set(+b.dataset.s); }; }); set(1); let n = -1;
-  v.tick = () => { su(); const z = slow; L.tick(sim.plc, sim.plc.run, z && z.ph === 1 ? sim.plc.code[z.i] && sim.plc.code[z.i].i : undefined); $('.now', v.sc).textContent = !z ? '10msごとに1周しています' : z.ph === 0 ? '① 入力の取込み：ボタンとセンサの状態をまとめて写す' : z.ph === 1 ? `② 演算：回路${sim.plc.code[z.i] ? sim.plc.code[z.i].i + 1 : ''}を計算` : '③ 出力の更新：結果をランプや電磁弁へ送る'; if (z && z.ph === 1 && z.i !== n && ws.prog.rungs.length > 4) { n = z.i; const r = box.children[sim.plc.code[n] ? sim.plc.code[n].i : 0]; if (r) v.sc.scrollTop = r.offsetTop - v.sc.clientHeight / 2; } };
-  v.off = () => { slow = null; runBtn(); L.dispose(); }; return v;
+/* 制御盤の機器の説明：カメラが寄り、その機器だけが明るく残る */
+const part = k => go('part', { k }, { rep: cur.name === 'part' });
+V.part = p => {
+  const P = G.REF.PART, K = Object.keys(P), i = K.indexOf(p.k), q = P[p.k], v = page(0.46, 'cab/p_' + p.k); v.part = p.k;
+  v.sc.innerHTML = head(q[0]) + `<p>${esc(q[1])}</p><div class="note" style="margin-top:10px"><b class="t">現場では</b>${esc(q[2])}</div>`;
+  if (p.k === 'plc') v.sc.append(menu([['slow', 'PLCに寄って、スキャンを見る', '信号が伝わるようすを、スーパースローで見ます', () => go('plc')]]));
+  const r = el(`<div class="pnav"><button type="button" class="btn sec">${icon('back')}<span></span></button><button type="button" class="btn sec"><span></span>${icon('next')}</button></div>`);
+  [-1, 1].forEach((d, n) => { const k = K[(i + d + K.length) % K.length]; $('span', r.children[n]).textContent = P[k][0]; r.children[n].onclick = () => { SND.click(); part(k); }; }); v.sc.append(r); return v;
 };
-function slowStep(ms) {                   // 1周を数秒かけて実行
-  const z = slow, c = sim.plc; z.t += ms; z.dt += ms; const n = c.code.length, per = clamp(3200 / n, 90, 650);
-  if (z.ph === 0 && z.t > 750) { c.refreshIn(sim.inputs()); c.begin(z.dt); z.dt = 0; z.ph = 1; z.i = 0; z.t = 0; if (n) c.exec(c.code[0]); }
-  else if (z.ph === 1 && z.t > per) { z.t = 0; z.i++; if (z.i < n) c.exec(c.code[z.i]); else { z.ph = 2; c.refreshOut(); } }
-  else if (z.ph === 2 && z.t > 750) { c.end(); z.ph = 0; z.t = 0; }
+
+/* ラダーと操作板を持つ画面で、スーパースローを入り切りする。strip＝押しボタンの列、hold＝押しボタンの見た目 */
+function slowBox(o) {
+  let sl = null; const box = o.box;
+  const entry = () => { box.innerHTML = `<button type="button" class="btn sm slb">${icon('slow')}スーパースローで見る</button>`; box.firstChild.onclick = () => { SND.wake(); SND.click(); on(); }; };
+  const off = () => { if (!sl) return; sl.end(); sl = null; flow = null; if (o.entry) entry(); else box.textContent = ''; if (o.turn) o.turn(0); runBtn(); };
+  const on = () => {
+    if (!sim.plc.run) sim.plc.start(); if (o.turn) o.turn(1); const ld = o.lad(), body = o.body, area = () => body.getBoundingClientRect();
+    sl = new Slow(box, { sim, lad: ld, after: record, off, hold: o.hold, clip: area, src: x => o.key(x) || (() => lab && lab.at(x)), dst: y => (o.key(y) || (() => lab && lab.at(y))),
+      follow: e => { const a = area(), r = e.getBoundingClientRect(); let d = 0; if (r.bottom > a.bottom + 1) d = r.bottom - a.bottom + 8; if (r.top - d < a.top - 1) d = r.top - a.top - 8; if (d) body.scrollBy({ top: d, behavior: 'smooth' }); } }); flow = sl.f; runBtn();
+  };
+  if (o.entry) entry(); return { on, off, get active() { return !!sl; } };
 }
+/* PLCに寄って、スキャンを見る */
+V.plc = p => {
+  if (p.demo) openSample('hold'); view.innerHTML = `<div class="lhead"><h2>PLCのスキャン　${esc(ws.name)}</h2></div><p class="cap pad" style="margin:0 0 6px;padding-bottom:0;flex:none">LEDが点いている番号が、いまONの入出力です。</p><div class="lbody"></div><div class="lslow"></div>`;
+  const body = $('.lbody', view), f = $('.lslow', view), box = el('<div></div>'), [sb, su] = strip(['X0', 'X1', 'X2', 'X3']), w = el('<div class="slw"></div>'); body.append(box); f.append(sb, w);
+  const L = new Ladder(box, { compact: 1, scroll: body }); L.set(ws.prog); const key = x => $(`[data-pb="${x}"]`, sb);
+  const S1 = slowBox({ box: w, body, lad: () => L, entry: 1, key: x => { const k = key(x); return k && k.firstChild; }, hold: (x, v) => { const k = key(x); if (k) k.classList.toggle('on', !!v); } }); S1.on();
+  return { h: 0.7, cam: 'cab/plc', sc: body, tick() { su(); if (!flow) L.tick(sim.plc, sim.plc.run); }, off() { S1.off(); L.dispose(); } };
+};
 
 /* 断線の実験 */
 V.wire = () => {
@@ -155,46 +177,84 @@ V.wire = () => {
   v.off = () => L.dispose(); return v;
 };
 
+/* ================= 3Dの手前の操作列 =================
+   ラダーの画面を開いたまま、設備を動かす。書き込んで実行・入力のボタン・手動運転が1列に並び、PLCが止まっていても使える */
+const FACE = { X0: ['起動', '#1c8a4c', '#fff'], X1: ['停止', '#cf2f25', '#fff'], X2: ['リセット', '#f0bd1a', '#17251f'], X3: ['予備', '#f4f1e6', '#17251f'] };
+const MOVE = { line: [[8, '正転', 'Y10'], [9, '逆転', 'Y11'], [10, '排出', 'Y12']], robot: [[8, '正転', 'Y10']], pp: [[16, '前進', 'Y20', 1], [17, '下降', 'Y21', 1], [18, '吸着', 'Y22', 1]], tank: [[32, '給水', 'Y40']] };
+function opsBar(M, o) {                  // o: go(), slow(), back()
+  const st = ws.st, b = el('<div class="ops"></div>'), T = []; let list = '';
+  const uses = () => (M ? M.ans + M.task : pack(ws.prog)), need = x => new RegExp(x + '(?!\\d)').test(uses());
+  const key = (c, t, n, a) => { const k = el(`<button type="button" class="k ${c}" ${a || ''}><b>${t}</b><small>${n}</small></button>`); b.append(k); return k; };
+  const tap = (k, f) => { k.onclick = () => { SND.wake(); SND.click(); byHand = performance.now(); f(); }; return k; }, hold = (k, f) => G.HOLD(k, v => { SND.wake(); SND.click(); byHand = performance.now(); f(v); });
+  const lit = (k, f) => { let s = -1; T.push(() => { const v = f() ? 1 : 0; if (v !== s) { s = v; k.classList.toggle('on', !!v); } }); };
+  const build = () => {
+    b.textContent = ''; T.length = 0; let told = 0;
+    const g = tap(key('go', '', ''), o.go); let gs = ''; T.push(() => { const r = sim.plc.run, s = r && ws.live ? 's' : r ? 'w' : 'g'; if (s === gs) return; gs = s; g.className = 'k go ' + s; g.innerHTML = icon(s === 's' ? 'stop' : 'play') + `<b>${{ s: '止める', w: '書き込む', g: '動かす' }[s]}</b>`; });
+    const sl = tap(key('sl', '', ''), o.slow); sl.innerHTML = icon('slow') + '<b>スロー</b>'; lit(sl, () => flow);
+    for (const x in FACE) if (M || ws.kind === 'sample' ? need(x) : 1) { const [t, c, i] = FACE[x], k = key('r', t, x, `data-x="${x}" style="--kc:${c};--ki:${i}"`); hold(k, v => { setX(x, v); if (v && !sim.plc.run && !told++) toast(ws.prog.rungs.every(G.PLC.rungEmpty) ? 'PLCは止まっています。回路を組んで「動かす」を押すと、ボタンに反応します' : 'PLCは止まっています。「動かす」を押すと、ラダーのとおりに動きます'); }); lit(k, () => sim.on(x)); }
+    /* この向きの3Dでは見えないランプを、ここに出す（操作盤のランプと、ロボットの横の積層灯） */
+    const lamps = () => [...new Set(uses().match(/\bY[0-7]\b/g) || [])].filter(y => st !== 'panel' || y > 'Y4').sort().forEach(y => { const k = el(`<span class="k lp" data-x="${y}" style="--kc:${G.UI.yc(y)}"><i></i><small>${y}</small></span>`); b.append(k); lit(k, () => sim.on(y)); }); if (M) lamps();
+    if (need('X4')) { const k = tap(key('q', '', 'X4'), () => setX('X4', sim.plant.sel ? 0 : 1)); let z = -1; T.push(() => { const v = sim.plant.sel; if (v !== z) { z = v; k.firstChild.textContent = v ? '自動' : '手動'; k.classList.toggle('on', !!v); } }); }
+    if (need('X5')) { const k = tap(key('q', '', 'X5'), () => setX('X5', sim.plant.door ? 0 : 1)); let z = -1; T.push(() => { const v = sim.plant.door; if (v !== z) { z = v; k.firstChild.textContent = v ? '扉 閉' : '扉 開'; } }); }
+    if (need('X7') || !M) { const k = tap(key('r es', '非常', '停止'), () => { SND.thud(); sim.set('X7', sim.plant.es ? 1 : 0); }); lit(k, () => sim.plant.es); }
+    if (M && M.bench) [...new Set(M.ans.match(/\bX[1-7]\d\b/g) || [])].forEach(x => { const k = key('q', G.IO.short(x), x, `data-x="${x}"`); hold(k, v => { if (flow) flow.input(x, v); else if (v) sim.set(x, 1); else delete sim.fx[dev(x).n]; }); lit(k, () => sim.on(x)); });
+    if (st === 'line' || st === 'robot') { tap(key('q fd', '良品', '流す', 'style="--kc:#2b6fd6;--ki:#fff"'), () => sim.plant.feedOne(0)); if (!M || need('X13') || need('Y12')) tap(key('q fd', '不良品', '流す', 'style="--kc:#c9453b;--ki:#fff"'), () => sim.plant.feedOne(1)); }
+    for (const [n, t, y, stay] of MOVE[st] || []) { const k = key('q mv', t, y), f = v => { if (v) { sim.fy[n] = 1; (st === 'pp' ? SND.air : SND.relay)(); } else delete sim.fy[n]; }; if (stay) tap(k, () => f(!sim.fy[n])); else hold(k, f); lit(k, () => sim.outputs()[n]); }
+    if (st === 'tank') { const k = tap(key('q mv', '排水', ''), () => { const t = sim.plant.tk; t.valve = t.valve > 0.5 ? 0 : t.valve > 0.1 ? 0.7 : 0.35; }); let z = -1; T.push(() => { const v = Math.round(sim.plant.tk.valve * 100); if (v !== z) { z = v; k.lastChild.textContent = v + '%'; } }); }
+    if (st === 'robot') { tap(key('q mv', '積む', '1個'), () => { const P = sim.plant, n = P.pallet.slots.findIndex(q => !q); if (P.rb.err) P.robotReset(); else if (P.rb.busy) toast('いまの動作が終わるまで待ってください'); else if (!P.parts.some(w => w.where === 'belt' && Math.abs(w.s - 2.27) < 0.03)) toast('終端にワークがありません。「良品」を流し、「正転」で終端まで運びます'); else P.start(0, n < 0 ? 6 : n); }); }
+    if (!M) lamps(); tap(key('q mv', icon('loop'), '戻す', 'aria-label="設備を最初の状態に戻す"'), o.back);
+  };
+  build(); list = Object.keys(FACE).concat('X4', 'X5', 'X7').filter(need).join();
+  return { el: b, tick() { T.forEach(f => f()); }, sync() { const l = Object.keys(FACE).concat('X4', 'X5', 'X7').filter(need).join(); if (l !== list) { list = l; build(); } }, key: x => $(`[data-x="${x}"]`, b), hold: (x, v) => { const k = $(`[data-x="${x}"]`, b); if (k) k.classList.toggle('dn', !!v); if (!v && dev(x).n > 7) delete sim.fx[dev(x).n]; } };
+}
+
 /* ================= ラダー画面 ================= */
 V.lad = p => {
-  const M = ws.kind === 'mission' ? ws.m : null; let edit = !p.mon, v = { h: p.h || (M ? 0.74 : 0.7), cam: ws.st, p };
-  view.innerHTML = `<div class="lhead"><h2>${esc(ws.name)}</h2><span class="chip"></span><button type="button" class="ic" data-a="more" aria-label="メニュー">${icon('more')}</button></div>${M ? `<div class="task" tabindex="0" role="button" aria-expanded="true"></div>` : ''}<div class="ctrl pad" style="padding-bottom:0"></div><div class="lbody"><div class="ld"></div></div><div class="pal" hidden></div><div class="lfoot"></div>`;
+  const M = ws.kind === 'mission' ? ws.m : null; let edit = !p.mon, v = { h: p.h || 0.7, cam: ws.st + '/lad', p, ops: 1 };
+  view.innerHTML = `<div class="lhead"><h2>${esc(ws.name)}</h2><span class="chip"></span><button type="button" class="ic" data-a="more" aria-label="メニュー">${icon('more')}</button></div>${M ? `<div class="task" tabindex="0" role="button" aria-expanded="true"></div>` : ''}<div class="ctrl pad" style="padding-bottom:0"></div><div class="lbody"><div class="ld"></div></div><div class="pal" hidden></div><div class="lslow" hidden></div><div class="lfoot"></div>`;
   const chip = $('.chip', view), ctrl = $('.ctrl', view), body = $('.lbody', view), foot = $('.lfoot', view), task = $('.task', view); v.sc = body; const T = []; let L, sel = null, fold = () => {};
   if (task) {
     task.innerHTML = rich(M.task);
     fold = f => { task.classList.toggle('min', f); const m = task.classList.contains('min'), w = task.clientWidth - 40; task.setAttribute('aria-expanded', !m); $$('.tb', task).forEach(t => { t.style.visibility = m && t.offsetLeft + t.offsetWidth > w ? 'hidden' : ''; }); };
     task.onclick = () => fold(); task.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fold(); } }; if (p.mon) fold(true);
   }
-  const pal = new Palette($('.pal', view), { prog: () => ws.prog, devs: M ? M.dv : null, more: devPool(), cm: s => (ws.prog.cm && ws.prog.cm[s]) || G.IO.short(s), push: () => { ws.undo.push(pack(ws.prog)); if (ws.undo.length > 60) ws.undo.shift(); ws.redo = []; }, changed: i => { touched(); L.errs = L.errs.filter(e => e.rung !== i); L.redraw(i); }, advance: s => { const n = { i: s.i, r: s.r, c: Math.min(ws.prog.cols, s.c + 1) }; if (s.r > 0) return pal.draw(); L.select(n); } });
-  const touched = () => { if (ws.live) { ws.live = false; } if (ws.kind === 'sample') { ws.kind = 'free'; ws.id = 'free'; ws.name += '（改造）'; $('h2', view).textContent = ws.name; } keep(); bar(); };
-  const mk = () => { if (L) L.dispose(); const d = el('<div class="ld"></div>'); body.replaceChildren(d); L = new Ladder(d, { edit, scroll: body, tapX: edit ? null : tapX, onSel: s => { if (s && !sel && task && !wide) fold(true); sel = s; pal.show(s); foot.hidden = !!s; }, onAct: act }); L.sel = null; L.set(ws.prog); if (ws.errs && ws.errs.length && edit) L.setErrs(ws.errs); pal.show(null); foot.hidden = false; };
-  const tapX = d => { const k = dev(d); if (k.k !== 'X') return; SND.wake(); SND.click(); if (k.n < 4) { sim.set(d, 1); setTimeout(() => sim.set(d, 0), 250); } else if (k.n === 4 || k.n === 5 || k.n === 7) sim.set(d, sim.on(d) ? 0 : 1); else { const n = sim.on(d) ? 0 : 1; sim.fx[k.n] = n; toast(`{${d}} を強制${n ? 'ON' : 'OFF'}にしました。解除は監視画面から`); } };
+  const pal = new Palette($('.pal', view), { prog: () => ws.prog, devs: M ? M.dv : null, more: devPool(), cm: s => (ws.prog.cm && ws.prog.cm[s]) || G.IO.short(s), push: () => { ws.undo.push(pack(ws.prog)); if (ws.undo.length > 60) ws.undo.shift(); ws.redo = []; }, changed: i => { touched(); L.errs = L.errs.filter(e => e.rung !== i); L.redraw(i); }, hist: () => [ws.undo.length, ws.redo.length], close: () => L.select(null), undo: u => (u ? undo('undo', 'redo') : undo('redo', 'undo')), advance: s => { const n = { i: s.i, r: s.r, c: Math.min(ws.prog.cols, s.c + 1) }; if (s.r > 0) return pal.draw(); L.select(n); } });
+  const touched = () => { if (ws.live) { ws.live = false; } if (ws.kind === 'sample') { ws.kind = 'free'; ws.id = 'free'; ws.name += '（改造）'; $('h2', view).textContent = ws.name; } keep(); bar(); ops.sync(); };
+  const mk = () => { SL.off(); if (L) L.dispose(); const d = el('<div class="ld"></div>'); body.replaceChildren(d); L = new Ladder(d, { edit, led: 1, scroll: body, tapX: edit ? null : tapX, onSel: s => { if (s) SL.off(); if (s && !sel && task && !wide) fold(true); sel = s; pal.show(s); foot.hidden = !!s; }, onAct: act }); L.sel = null; L.set(ws.prog); if (ws.errs && ws.errs.length && edit) L.setErrs(ws.errs); pal.show(null); foot.hidden = false; };
+  const tapX = d => { const k = dev(d); if (k.k !== 'X') return; SND.wake(); SND.click(); if (k.n < 4) { setX(d, 1); setTimeout(() => setX(d, 0), 250); } else if (k.n === 4 || k.n === 5 || k.n === 7) sim.set(d, sim.on(d) ? 0 : 1); else { const n = sim.on(d) ? 0 : 1; sim.fx[k.n] = n; toast(`{${d}} を強制${n ? 'ON' : 'OFF'}にしました。解除は監視画面から`); } };
+  /* この画面のまま、書き込んで動かす。課題では、何度でも同じ条件で試せるように、設備を最初の状態へ戻してから始める */
+  const start = () => {
+    const slow = SL.active; if (M && !check(ws.prog).some(x => x.level === 'error')) newSim(copyOpt(ws.plant));
+    if (!write()) { if (ws.errs.length) { if (!edit) mode(true); L.setErrs(ws.errs); const f = ws.errs.find(x => x.level === 'error'); if (f) L.reveal(f.rung); } return false; }
+    if (sel) L.select(null); if (M) fold(true); bar(); if (slow) SL.on(); else toast(M ? '設備を最初の状態に戻して、動かしています' : 'PLCへ書き込み、RUNにしました'); return true;
+  };
+  const halt = () => { SL.off(); sim.plc.stop(); SND.relay(); runBtn(); bar(); };
+  const reset = () => { const r = ws.live && sim.plc.run, slow = SL.active; newSim(copyOpt(ws.plant)); ws.live = false; if (r) write(true); runBtn(); bar(); if (r && slow) SL.on(); toast('設備を、最初の状態に戻しました'); };
+  const SL = slowBox({ box: $('.lslow', view), body, lad: () => L, key: x => ops.key(x), hold: (x, f) => ops.hold(x, f), turn: f => { $('.lslow', view).hidden = !f; foot.hidden = !!f; if (task) task.hidden = !!f; } });
+  const ops = opsBar(M, { go: () => (ws.live && sim.plc.run ? halt() : start()), slow: () => { if (SL.active) return SL.off(); if (!(ws.live && sim.plc.run) && !start()) return; if (sel) L.select(null); SL.on(); }, back: reset });
+  v.flip = () => { sim.plc.run ? halt() : start(); }; if (lab) $('#ops').replaceChildren(ops.el);
   const act = (a, i, t) => { if (a === 'add') { pal.o.push(); ws.prog.rungs.push(emptyRung(ws.prog.cols)); touched(); L.sel = null; L.draw(); L.select({ i, r: 0, c: 0 }); L.reveal(i); } if (a === 'menu') rungMenu(i); if (a === 'note') noteOf(i); };
   const re = i => { touched(); L.sel = null; L.draw(); pal.show(null); foot.hidden = false; if (i != null) L.reveal(i); };
   function rungMenu(i) { modal(`<h2>回路${i + 1}</h2><div class="menu">${[['up', '上に回路を入れる'], ['dn', '下に回路を入れる'], ['cp', '複製する'], ['mu', '1つ上へ'], ['md', '1つ下へ'], ['nt', 'コメントを書く'], ['rm', 'この回路を削除']].map(([k, t]) => `<button type="button" data-m="${k}" style="grid-template-columns:1fr">${t}</button>`).join('')}</div>`, b => { $$('[data-m]', b).forEach(q => { q.onclick = () => { const k = q.dataset.m, R = ws.prog.rungs; modal(); if (k === 'nt') return noteOf(i); pal.o.push(); let j = i; if (k === 'up') EDIT.insert(ws.prog, i); if (k === 'dn') EDIT.insert(ws.prog, j = i + 1); if (k === 'cp') R.splice(j = i + 1, 0, clone(R[i])); if (k === 'mu') j = EDIT.move(ws.prog, i, -1); if (k === 'md') j = EDIT.move(ws.prog, i, 1); if (k === 'rm') { EDIT.remove(ws.prog, i); j = null; } re(j); }; }); }); }
   function noteOf(i) { modal(`<h2>回路${i + 1}のコメント</h2><input type="text" id="note" maxlength="60" placeholder="この回路がしていること"><div class="row"><button type="button" class="btn sec" data-close>やめる</button><button type="button" class="btn" id="noteok">決める</button></div>`, b => { const t = $('#note', b); t.value = ws.prog.rungs[i].note || ''; t.focus(); $('#noteok', b).onclick = () => { pal.o.push(); ws.prog.rungs[i].note = t.value.trim(); modal(); touched(); L.redraw(i); }; }); }
-  const undo = (a, b) => { if (!ws[a].length) return; ws[b].push(pack(ws.prog)); ws.prog = unpack(ws[a].pop()); L.p = ws.prog; re(); };
+  const undo = (a, b) => { if (!ws[a].length) return; ws[b].push(pack(ws.prog)); ws.prog = unpack(ws[a].pop()); L.p = ws.prog; const q = sel, R = ws.prog.rungs; re(); if (q && R[q.i]) L.select({ i: q.i, r: Math.min(q.r, R[q.i].rows.length), c: Math.min(q.c, ws.prog.cols) }); };
   function bar() {
     const run = sim.plc.run && ws.live; chip.className = 'chip ' + (run ? 'run' : ws.live ? '' : 'mod'); chip.textContent = run ? '運転中' : ws.live ? 'STOP' : edit ? '未書込み' : '未書込み';
-    if (edit) { foot.innerHTML = `<button type="button" class="ic" data-a="undo" aria-label="元に戻す" ${ws.undo.length ? '' : 'disabled'}>${icon('undo')}</button><button type="button" class="ic" data-a="redo" aria-label="やり直す" ${ws.redo.length ? '' : 'disabled'}>${icon('redo')}</button>${M ? '<button type="button" class="btn sec n" data-a="hint">ヒント</button><button type="button" class="btn sec" data-a="run">動かす</button><button type="button" class="btn" data-a="judge">判定</button>' : '<button type="button" class="btn sec" data-a="chk">チェック</button><button type="button" class="btn" data-a="run">書き込んで実行</button>'}`; }
+    if (edit) { foot.innerHTML = `<button type="button" class="ic" data-a="undo" aria-label="元に戻す" ${ws.undo.length ? '' : 'disabled'}>${icon('undo')}</button><button type="button" class="ic" data-a="redo" aria-label="やり直す" ${ws.redo.length ? '' : 'disabled'}>${icon('redo')}</button>${M ? '<button type="button" class="btn sec" data-a="hint">ヒント</button><button type="button" class="btn" data-a="judge">判定</button>' : '<button type="button" class="btn sec" data-a="chk">チェック</button><button type="button" class="btn" data-a="run">書き込んで実行</button>'}`; }
     else foot.innerHTML = `<button type="button" class="btn sec" data-a="edit">編集する</button>${M ? '<button type="button" class="btn" data-a="judge">判定</button>' : '<button type="button" class="btn sec" data-a="mon">監視画面</button>'}`;
   }
   function mode(e) {
-    edit = e; v.p = Object.assign({}, p, { mon: !e }); ctrl.textContent = ''; T.length = 0;
-    if (!e) {
-      const st = ws.st;
-      if (st === 'tank') { const [c, u] = drain(); T.push(u); ctrl.append(c, trend(v, T)); }
-      else { const [b, u] = strip(st === 'pp' || st === 'panel' ? ['X0', 'X1', 'X2', 'X3', 'X4', 'X7'] : ['X0', 'X1', 'X2', 'X3', 'X7', 'X4'], st === 'line' || st === 'robot' ? FEED : []); ctrl.append(b); T.push(u); }
-      if (ws.desc) ctrl.append(el(`<p class="cap" style="margin:0 0 6px">${rich(ws.desc)}</p>`));
-    }
+    edit = e; v.p = Object.assign({}, p, { mon: !e }); ctrl.textContent = ''; T.length = 0; if (!lab) ctrl.append(ops.el);
+    if (ws.st === 'tank') { const t = trend(v, T); ctrl.append(t); T.push(() => { t.hidden = edit && !(ws.live && sim.plc.run); }); }      // 水位の動きは、動かしている間だけ出す
+    if (!e && ws.desc) ctrl.append(el(`<p class="cap" style="margin:0 0 6px">${rich(ws.desc)}</p>`));
     mk(); bar();
   }
-  view.onclick = e => { const b = e.target.closest('[data-a]'); if (!b || b.disabled) return; const a = b.dataset.a; SND.wake(); SND.click(); if (a === 'undo') undo('undo', 'redo'); if (a === 'redo') undo('redo', 'undo'); if (a === 'edit') mode(true); if (a === 'mon') go('mon'); if (a === 'more') more(); if (a === 'hint') hint(); if (a === 'judge') judge(); if (a === 'chk') { const e = check(ws.prog); ws.errs = e; L.setErrs(e); toast(e.length ? `回路${e[0].rung + 1}：${e[0].msg}${e.length > 1 ? `（ほか${e.length - 1}件）` : ''}` : '問題は見つかりませんでした', e.length); if (e.length) L.reveal(e[0].rung); } if (a === 'run') { if (M) { const o = copyOpt(ws.plant); newSim(o); } if (write()) { if (M) fold(true); mode(false); toast(M ? '3Dの設備で動かしています。ボタンを押して確かめてください' : 'PLCへ書き込み、RUNにしました'); } else if (ws.errs) { L.setErrs(ws.errs); const f = ws.errs.find(x => x.level === 'error'); if (f) L.reveal(f.rung); } } };
+  view.onclick = e => { const b = e.target.closest('[data-a]'); if (!b || b.disabled) return; const a = b.dataset.a; SND.wake(); SND.click(); if (a === 'undo') undo('undo', 'redo'); if (a === 'redo') undo('redo', 'undo'); if (a === 'edit') mode(true); if (a === 'mon') go('mon'); if (a === 'more') more(); if (a === 'hint') hint(); if (a === 'judge') judge(); if (a === 'chk') { const e = check(ws.prog); ws.errs = e; L.setErrs(e); toast(e.length ? `回路${e[0].rung + 1}：${e[0].msg}${e.length > 1 ? `（ほか${e.length - 1}件）` : ''}` : '問題は見つかりませんでした', e.length); if (e.length) L.reveal(e[0].rung); } if (a === 'run') start(); };
   let hn = 0; function hint() { const H = M.hint, f = S.mis(M.id); hn = Math.min(H.length, hn + 1); modal(`<h2>ヒント</h2><ol style="padding-left:1.4em">${H.slice(0, hn).map(t => `<li style="margin-bottom:8px">${rich(t)}</li>`).join('')}</ol><div class="row">${hn < H.length ? '<button type="button" class="btn sec" id="hm">次のヒント</button>' : '<button type="button" class="btn sec" id="ans">模範解答を見る</button>'}<button type="button" class="btn" data-close>回路に戻る</button></div>`, b => { const n = $('#hm', b), a = $('#ans', b); if (n) n.onclick = hint; if (a) a.onclick = answer; }); }
   function answer() { modal(`<h2>模範解答</h2><div class="ansl"></div><div class="why" style="margin-top:10px">${rich(M.why)}</div><div class="row"><button type="button" class="btn sec" id="use">この回路を使う</button><button type="button" class="btn" data-close>閉じる</button></div>`, b => { const q = new Ladder($('.ansl', b), {}); q.set(fromIL(M.ans, ws.prog.cols)); $('#use', b).onclick = () => { pal.o.push(); ws.prog = fromIL(M.ans, 4); modal(); mode(true); touched(); }; }); }
   function judge() {
     const r = G.SIM.judge(M, ws.prog); ws.errs = r.errs; const tested = r.tests.length;
-    if (r.pass) { const f = S.mis(M.id), first = !f.ok; f.ok = 1; S.save(); SND.good(); const t = passTerm(M.term), nx = M.term.m[M.term.m.indexOf(M) + 1]; modal(`<div class="stamp big pop">合格<em>${stampDate()}</em></div><h2 style="text-align:center">${rich(M.title)}</h2>${resultHtml(M, r)}<canvas></canvas><div class="why">${rich(M.why)}</div>${t ? `<p style="margin-top:12px;font-weight:700">Term ${M.term.n} を修了しました。</p>` : ''}<div class="row"><button type="button" class="btn sec" id="see">3Dで動かす</button><button type="button" class="btn" id="nx">${nx ? '次の実習へ' : qOk(M.term) ? '学習の一覧へ' : '確認テストへ'}</button></div>`, b => { resultChart($('canvas', b), M, r, pal.o.cm); $('#see', b).onclick = () => { modal(); newSim(copyOpt(ws.plant)); write(); mode(false); fold(true); }; $('#nx', b).onclick = () => { modal(); if (nx) { openMission(nx); go('lad', {}, { rep: 1 }); } else if (qOk(M.term)) { stack = []; go('learn', {}, { rep: 1 }); } else { stack = stack.filter(s => s.name === 'learn'); go('term', { n: M.term.n, tab: 2 }, { rep: 1 }); } }; }); boardDraw(); }
+    if (r.pass) { const f = S.mis(M.id), first = !f.ok; f.ok = 1; S.save(); SND.good(); const t = passTerm(M.term), nx = M.term.m[M.term.m.indexOf(M) + 1]; modal(`<div class="stamp big pop">合格<em>${stampDate()}</em></div><h2 style="text-align:center">${rich(M.title)}</h2>${resultHtml(M, r)}<canvas></canvas><div class="why">${rich(M.why)}</div>${t ? `<p style="margin-top:12px;font-weight:700">Term ${M.term.n} を修了しました。</p>` : ''}<div class="row"><button type="button" class="btn sec" id="see">3Dで動かす</button><button type="button" class="btn" id="nx">${nx ? '次の実習へ' : qOk(M.term) ? '学習の一覧へ' : '確認テストへ'}</button></div>`, b => { resultChart($('canvas', b), M, r, pal.o.cm); $('#see', b).onclick = () => { modal(); start(); }; $('#nx', b).onclick = () => { modal(); if (nx) { openMission(nx); go('lad', {}, { rep: 1 }); } else if (qOk(M.term)) { stack = []; go('learn', {}, { rep: 1 }); } else { stack = stack.filter(s => s.name === 'learn'); go('term', { n: M.term.n, tab: 2 }, { rep: 1 }); } }; }); boardDraw(); }
     else { SND.bad(); const f = S.mis(M.id); f.ng = (f.ng || 0) + 1; S.save(); modal(`${tested ? '<h2>あと少し</h2>' : ''}${resultHtml(M, r)}${tested ? '<canvas></canvas>' : ''}<div class="row"><button type="button" class="btn sec" id="hh">ヒント</button><button type="button" class="btn" data-close>直す</button></div>`, b => { if (tested) resultChart($('canvas', b), M, r, pal.o.cm); $('#hh', b).onclick = hint; }); if (!edit) mode(true); if (r.errs.length) { L.setErrs(r.errs); L.reveal(r.errs[0].rung); } }
   }
   function more() {
@@ -206,8 +266,8 @@ V.lad = p => {
   function text() { modal(`<h2>テキストで書き出す・読み込む</h2><p class="cap">メモに貼って控えたり、ほかの人に渡したりできます。読み込むときは、貼り付けて「読み込む」を押します。</p><textarea id="tx" spellcheck="false"></textarea><div class="row"><button type="button" class="btn sec" id="cp">コピー</button><button type="button" class="btn" id="im">読み込む</button></div>`, b => { const t = $('#tx', b); t.value = pack(ws.prog); $('#cp', b).onclick = () => { t.select(); (navigator.clipboard ? navigator.clipboard.writeText(t.value) : Promise.reject()).then(() => toast('コピーしました'), () => toast('選択した文字を、長押しからコピーしてください')); }; $('#im', b).onclick = () => { let q; try { const s = t.value.trim(); q = s[0] === '{' ? unpack(s) : fromIL(s, 4); } catch (e) { return toast('読み込めませんでした。' + e.message, 1); } pal.o.push(); ws.prog = q; modal(); mode(true); touched(); }; }); }
   const key = e => { if (!edit || !$('#modal').hidden || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return; if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); return undo('undo', 'redo'); } if ((e.ctrlKey || e.metaKey) && e.key === 'y') { e.preventDefault(); return undo('redo', 'undo'); } if (!sel) return; const n = ws.prog.cols, R = ws.prog.rungs, q = Object.assign({}, sel), mv = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] }[e.key]; if (mv) { e.preventDefault(); q.c = clamp(q.c + mv[1], 0, n); q.r += mv[0]; if (q.r < 0) { if (!q.i) return; q.i--; q.r = R[q.i].rows.length - 1; } else if (q.r > R[q.i].rows.length) { if (q.i + 1 >= R.length) return; q.i++; q.r = 0; } L.select(q); return L.reveal(q.i); } const k = { F5: 'NO', F6: 'NC', F7: 'OUT', F9: e.shiftKey ? 'V' : 'H', Delete: 'DEL', Backspace: 'DEL' }[e.key]; if (k) { e.preventDefault(); const b = $(`.pal [data-k="${k}"]`, view); if (b) b.click(); } if (e.key === 'Escape') L.select(null); };
   addEventListener('keydown', key);
-  v.tick = ms => { T.forEach(f => f(ms)); L.tick(sim.plc, ws.live && sim.plc.run, undefined); const r = sim.plc.run; if (v.r !== r) { v.r = r; bar(); } };
-  v.off = () => { removeEventListener('keydown', key); view.onclick = null; L.dispose(); sim.fx = {}; };
+  v.tick = ms => { T.forEach(f => f(ms)); ops.tick(); if (!flow) L.tick(sim.plc, ws.live && sim.plc.run, undefined, x => sim.on(x)); const r = sim.plc.run; if (v.r !== r) { v.r = r; bar(); } };
+  v.off = () => { SL.off(); removeEventListener('keydown', key); view.onclick = null; L.dispose(); $('#ops').textContent = ''; sim.fx = {}; sim.fy = {}; };
   mode(edit); return v;
 };
 const devPool = () => { const st = { panel: 0, line: 1, pp: 2, robot: 3, tank: 4 }[ws.st] || 0; return Object.keys(G.IO.T).filter(k => { const d = dev(k); return (d.k === 'X' || d.k === 'Y') && Math.floor(d.n / 8) === st; }); };
@@ -286,12 +346,13 @@ function screens(ms) {
 function touch3d() {
   const cv = $('#gl'), P = new Map(); let press = null, moved = 0, t0 = 0, d0 = 0, cx = 0, cy = 0;
   const doAct = (st, a, on) => {
-    const p = sim.plant; if (/^pb/.test(a)) { p.pb[+a[2]] = on ? 1 : 0; p.sense(); if (on) SND.click(); return true; }
+    const p = sim.plant; if (/^pb/.test(a)) { setX('X' + a[2], on); if (on) SND.click(); return true; }
+    if (/^jog/.test(a)) { const f = +a.slice(3); byHand = performance.now(); if (on) { sim.fy[f] = 1; SND.relay(); } else delete sim.fy[f]; return true; }
     if (/^valve/.test(a)) { const f = 16 + +a[5]; if (on) { sim.fy[f] = 1; SND.air(); } else delete sim.fy[f]; return true; }
-    if (!on) return false;
-    if (a === 'sel') sim.set('X4', p.sel ? 0 : 1); if (a === 'es') { sim.set('X7', p.es ? 1 : 0); SND.thud(); toast(p.es ? '非常停止。安全回路が動力を断ちました' : '非常停止を戻しました。起動するまで動きません'); } if (a === 'feed') p.feedOne(0); if (a === 'door') { sim.set('X5', p.door ? 0 : 1); toast(p.door ? '扉を閉めました' : '扉を開けました。ロボットとコンベアの動力が切れます'); } if (a === 'drain') { p.tk.valve = p.tk.valve > 0.5 ? 0 : p.tk.valve > 0.1 ? 0.7 : 0.35; toast(`排水の弁：${Math.round(p.tk.valve * 100)}%`); } if (/^part:/.test(a)) part(a.slice(5)); SND.click(); return true;
+    if (!on) return false; byHand = performance.now();
+    if (a === 'sel') sim.set('X4', p.sel ? 0 : 1); if (a === 'es') { sim.set('X7', p.es ? 1 : 0); SND.thud(); toast(p.es ? '非常停止。安全回路が動力を断ちました' : '非常停止を戻しました。起動するまで動きません'); } if (a === 'feed') p.feedOne(0); if (a === 'door') { sim.set('X5', p.door ? 0 : 1); toast(p.door ? '扉を閉めました' : '扉を開けました。ロボットとコンベアの動力が切れます'); } if (a === 'drain') { p.tk.valve = p.tk.valve > 0.5 ? 0 : p.tk.valve > 0.1 ? 0.7 : 0.35; toast(`排水の弁：${Math.round(p.tk.valve * 100)}%`); } if (/^part:/.test(a) && cur.name !== 'plc') part(a.slice(5)); SND.click(); return true;
   };
-  cv.addEventListener('pointerdown', e => { SND.wake(); P.set(e.pointerId, [e.clientX, e.clientY]); try { cv.setPointerCapture(e.pointerId); } catch (_) {} if (P.size === 1) { moved = 0; t0 = performance.now(); press = null; const h = cur.name !== 'home' ? lab.pick(e.clientX, e.clientY) : null; if (h && h.act && /^(pb|valve)/.test(h.act)) { press = h; doAct(h.station, h.act, 1); } } else { const a = [...P.values()]; d0 = Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]); cx = (a[0][0] + a[1][0]) / 2; cy = (a[0][1] + a[1][1]) / 2; moved = 99; } });
+  cv.addEventListener('pointerdown', e => { SND.wake(); P.set(e.pointerId, [e.clientX, e.clientY]); try { cv.setPointerCapture(e.pointerId); } catch (_) {} if (P.size === 1) { moved = 0; t0 = performance.now(); press = null; const h = cur.name !== 'home' ? lab.pick(e.clientX, e.clientY) : null; if (h && h.act && /^(pb|valve|jog)/.test(h.act)) { press = h; doAct(h.station, h.act, 1); } } else { const a = [...P.values()]; d0 = Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]); cx = (a[0][0] + a[1][0]) / 2; cy = (a[0][1] + a[1][1]) / 2; moved = 99; } });
   cv.addEventListener('pointermove', e => { const q = P.get(e.pointerId); if (!q) { if (e.pointerType === 'mouse') { const h = lab.pick(e.clientX, e.clientY); cv.style.cursor = h && (cur.name === 'home' || h.act) ? 'pointer' : 'grab'; lab.setHover(cur.name === 'home' && h ? h.station : null); } return; } const dx = e.clientX - q[0], dy = e.clientY - q[1]; q[0] = e.clientX; q[1] = e.clientY; if (press) return; if (P.size === 1) { moved += Math.abs(dx) + Math.abs(dy); if (moved > 9) lab.orbit(dx, dy); } else if (P.size === 2) { const a = [...P.values()], d = Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]), x = (a[0][0] + a[1][0]) / 2, y = (a[0][1] + a[1][1]) / 2; if (d0) lab.zoom(d0 / d); lab.pan(x - cx, y - cy); d0 = d; cx = x; cy = y; } });
   const up = e => { if (!P.delete(e.pointerId)) return; if (press) { doAct(press.station, press.act, 0); press = null; return; } if (P.size === 0 && moved < 10 && performance.now() - t0 < 600 && e.type === 'pointerup') { const h = lab.pick(e.clientX, e.clientY); if (!h) return; if (cur.name === 'home') enter(h.station); else if (h.act) doAct(h.station, h.act, 1); } };
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up); cv.addEventListener('wheel', e => { e.preventDefault(); lab.zoom(Math.exp(e.deltaY * 0.0012)); }, { passive: false });
@@ -309,15 +370,15 @@ function frame(t) {
     if ((secT += dt) > 5000) { secT = 0; lab.room.tickClock(); lab.need = true; } }
 }
 function advance(dt) {
-  acc += dt; let n = 0; while (acc >= 10 && n < 12) { acc -= 10; n++; if (slow && sim.plc.run) { sim.plant.step(0.01, sim.outputs(), sim.plc.m.D); sim.ms += 10; } else sim.step(); record(); } if (n >= 12) acc = 0; if (slow && sim.plc.run) slowStep(dt);
-  const Y = sim.outputs(); let ch = 0, air = 0; for (let i = 0; i < 40; i++) if (Y[i] !== lastY[i]) { lastY[i] = Y[i]; if (i === 10 || i === 11 || (i > 15 && i < 19)) air = 1; else if (i !== 4) ch = 1; } if (ch) SND.relay(); if (air) SND.air(); SND.run(sim.plant.v, sim.plant.rb.speed, Y[4]);
-  const ev = sim.plant.events; if (ev.length > evN) { const e = ev[ev.length - 1]; if (cur.name !== 'home' && !covered && !(ws.kind === 'mission' && !ws.live)) { toast(e.msg, e.type === 'error'); if (e.type === 'error') SND.bad(); } } evN = ev.length; if (sim.plc.err && !sim.told) { sim.told = 1; toast(sim.plc.err, 1); runBtn(); }
+  if (flow) flow.tick(dt); else { acc += dt; let n = 0; while (acc >= 10 && n < 12) { acc -= 10; n++; sim.step(); record(); tapOff.forEach((t, x) => { if (sim.ms >= t) { tapOff.delete(x); sim.set(x, 0); } }); } if (n >= 12) acc = 0; }
+  const Y = sim.outputs(); let ch = 0, air = 0; for (let i = 0; i < 40; i++) if (Y[i] !== lastY[i]) { lastY[i] = Y[i]; if (i === 10 || i === 11 || (i > 15 && i < 19)) air = 1; else if (i !== 4) ch = 1; } if (ch) SND.relay(); if (air) SND.air(); const still = flow && flow.mode === 'play'; SND.run(still ? 0 : sim.plant.v, still ? 0 : sim.plant.rb.speed, !still && Y[4]);
+  const ev = sim.plant.events; if (ev.length > evN) { const e = ev[ev.length - 1]; if (cur.name !== 'home' && !covered && !(ws.kind === 'mission' && !ws.live && performance.now() - byHand > 2500)) { toast(e.msg, e.type === 'error'); if (e.type === 'error') SND.bad(); } } evN = ev.length; if (sim.plc.err && !sim.told) { sim.told = 1; toast(sim.plc.err, 1); runBtn(); }
 }
 
 /* ================= はじまり ================= */
 function start() {
   const bar = $('#bootbar'); bar.style.width = '70%';
-  $('#back').onclick = () => { SND.click(); back(); }; $('#run').onclick = () => { SND.wake(); SND.relay(); if (sim.plc.run) sim.plc.stop(); else { if (!ws.live && !write()) return; if (!sim.plc.run) sim.plc.start(); } runBtn(); toast(sim.plc.run ? 'PLCをRUNにしました' : 'PLCをSTOPにしました。出力はすべてOFFです'); };
+  $('#back').onclick = () => { SND.click(); back(); }; $('#run').onclick = () => { SND.wake(); if (cur.flip) return cur.flip(); SND.relay(); endSlow(); if (sim.plc.run) sim.plc.stop(); else { if (!ws.live && !write()) return; if (!sim.plc.run) sim.plc.start(); } runBtn(); toast(sim.plc.run ? 'PLCをRUNにしました' : 'PLCをSTOPにしました。出力はすべてOFFです'); };
   const snd = () => { $('#snd').innerHTML = icon(S.d.set.snd ? 'snd' : 'mute'); $('#snd').setAttribute('aria-label', S.d.set.snd ? '音を消す' : '音を出す'); }; $('#snd').onclick = () => { S.d.set.snd = S.d.set.snd ? 0 : 1; SND.set(!!S.d.set.snd); SND.wake(); S.save(); snd(); SND.click(); }; SND.set(!!S.d.set.snd); snd();
   try { lab = new G.Lab($('#gl')); } catch (e) { console.warn(e); lab = null; $('#gl').hidden = true; }
   theme(); new MutationObserver(theme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] }); matchMedia('(prefers-color-scheme: dark)').addEventListener('change', theme);

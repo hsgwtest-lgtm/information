@@ -170,6 +170,18 @@ class Kit {
     for (let i = 0; i < 4; i++) a.setXY(i, a.getX(i) ? uv[2] : uv[0], a.getY(i) ? uv[3] : uv[1]);
     return this.raw(g, null, 'label', x, y, z, o);
   }
+  /* いままでに積んだ量。2か所の間が、そのとき積んだ部品になる */
+  mark() { const o = {}; for (const k in this.bins) o[k] = this.bins[k].p.length / 3; return o; }
+  /* まとめたメッシュ grp から、a〜b の間に積んだ部品だけを描くメッシュを作る。形はもとのメッシュと共有する */
+  slice(grp, a, b) {
+    const g = new T.Group();
+    Object.keys(this.bins).forEach((k, i) => {
+      const n0 = a[k] || 0, n = (b[k] || 0) - n0, src = grp.children[i]; if (n <= 0) return;
+      const q = new T.BufferGeometry(); for (const t in src.geometry.attributes) q.setAttribute(t, src.geometry.attributes[t]); q.setDrawRange(n0, n);
+      const m = new T.Mesh(q, src.material); m.receiveShadow = src.receiveShadow; m.frustumCulled = false; g.add(m);
+    });
+    return g;
+  }
   build(o) {
     o = o || {};
     const grp = new T.Group();

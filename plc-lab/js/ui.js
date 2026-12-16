@@ -7,7 +7,7 @@ const el = (h) => { const t = document.createElement('template'); t.innerHTML = 
 const tube = s => { const d = dev(s); return `<span class="tb k-${d ? (d.k === 'KN' || d.k === 'H' ? 'K' : d.k) : 'M'}">${esc(s)}</span>`; };
 const rich = t => esc(t).replace(/\{([A-Z]+\d+(?:Z\d)?)\}/g, (_, s) => tube(s)).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
 const ICON = {
-  book: '<path d="M4 5c3-1.4 6-1.4 8 .4C14 3.6 17 3.6 20 5v13.5c-3-1.2-6-1.2-8 .6-2-1.8-5-1.8-8-.6zM12 5.4v13.7"/>', ladder: '<path d="M4 3v18M20 3v18M4 8h4.5M11 8h3M16 8h4M8.5 5.5v5M11 5.5v5M4 16h8.5M18.5 16H20"/><circle cx="15.5" cy="16" r="3"/>', play: '<path d="M7 4.5v15L19 12z"/>', chart: '<path d="M3 8h4V4h5v4h4v-4h5M3 19h6v-5h6v5h6"/>', hand: '<path d="M8 12V5.5a1.6 1.6 0 013.2 0V11m0-1V4.4a1.6 1.6 0 013.2 0V11m0-.5V6a1.6 1.6 0 013.2 0v8.5c0 4-2.4 6.5-6 6.5-3 0-4.4-1.4-6-4.2L3.8 13c-.8-1.5 1.2-2.8 2.4-1.5z"/>', lamp: '<path d="M9 18h6M10 21h4M12 3a6 6 0 00-3.6 10.8c.5.5.8 1.2.8 2.2h5.6c0-1 .3-1.7.8-2.2A6 6 0 0012 3z"/>', warn: '<path d="M12 4L2.8 20h18.4zM12 10v4.5M12 17.2v.3"/>', list: '<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>', cube: '<path d="M12 2.8l8.2 4.6v9.2L12 21.2l-8.2-4.6V7.4zM3.8 7.4L12 12l8.2-4.6M12 12v9.2"/>', undo: '<path d="M8 5L3.5 9.5 8 14M4 9.5h10a6 6 0 010 12h-3"/>', redo: '<path d="M16 5l4.5 4.5L16 14M20 9.5H10a6 6 0 000 12h3"/>', more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.4"/>', loop: '<path d="M4 12a8 8 0 0113.7-5.6L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 01-13.7 5.6L4 15.5M4 20v-4.5h4.5"/>', save: '<path d="M5 3.5h11l3.5 3.5v13.5h-15V3.5zM8 3.5V9h7V3.5M8 20.5V14h8v6.5"/>', arm: '<path d="M5 21h7M8.5 21v-5M8.5 16l-2-6 8-5 4 3.5v3.5M16.5 14.5v-2h4v2"/><circle cx="6.5" cy="10" r="1.8"/><circle cx="14.5" cy="5" r="1.6"/>', swap: '<path d="M4 8h14l-4-4M20 16H6l4 4"/>', cut: '<circle cx="6" cy="6.5" r="2.6"/><circle cx="6" cy="17.5" r="2.6"/><path d="M8.2 8L20 18M8.2 16L20 6"/>', snd: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.2 4.2 0 010 6M18 6.5a8 8 0 010 11"/>', mute: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5"/>', check: '<path d="M4 12.5l5.5 5.5L20 6.5"/>'
+  book: '<path d="M4 5c3-1.4 6-1.4 8 .4C14 3.6 17 3.6 20 5v13.5c-3-1.2-6-1.2-8 .6-2-1.8-5-1.8-8-.6zM12 5.4v13.7"/>', ladder: '<path d="M4 3v18M20 3v18M4 8h4.5M11 8h3M16 8h4M8.5 5.5v5M11 5.5v5M4 16h8.5M18.5 16H20"/><circle cx="15.5" cy="16" r="3"/>', play: '<path d="M7 4.5v15L19 12z"/>', chart: '<path d="M3 8h4V4h5v4h4v-4h5M3 19h6v-5h6v5h6"/>', hand: '<path d="M8 12V5.5a1.6 1.6 0 013.2 0V11m0-1V4.4a1.6 1.6 0 013.2 0V11m0-.5V6a1.6 1.6 0 013.2 0v8.5c0 4-2.4 6.5-6 6.5-3 0-4.4-1.4-6-4.2L3.8 13c-.8-1.5 1.2-2.8 2.4-1.5z"/>', lamp: '<path d="M9 18h6M10 21h4M12 3a6 6 0 00-3.6 10.8c.5.5.8 1.2.8 2.2h5.6c0-1 .3-1.7.8-2.2A6 6 0 0012 3z"/>', warn: '<path d="M12 4L2.8 20h18.4zM12 10v4.5M12 17.2v.3"/>', list: '<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>', cube: '<path d="M12 2.8l8.2 4.6v9.2L12 21.2l-8.2-4.6V7.4zM3.8 7.4L12 12l8.2-4.6M12 12v9.2"/>', undo: '<path d="M8 5L3.5 9.5 8 14M4 9.5h10a6 6 0 010 12h-3"/>', redo: '<path d="M16 5l4.5 4.5L16 14M20 9.5H10a6 6 0 000 12h3"/>', more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.4"/>', loop: '<path d="M4 12a8 8 0 0113.7-5.6L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 01-13.7 5.6L4 15.5M4 20v-4.5h4.5"/>', save: '<path d="M5 3.5h11l3.5 3.5v13.5h-15V3.5zM8 3.5V9h7V3.5M8 20.5V14h8v6.5"/>', arm: '<path d="M5 21h7M8.5 21v-5M8.5 16l-2-6 8-5 4 3.5v3.5M16.5 14.5v-2h4v2"/><circle cx="6.5" cy="10" r="1.8"/><circle cx="14.5" cy="5" r="1.6"/>', swap: '<path d="M4 8h14l-4-4M20 16H6l4 4"/>', cut: '<circle cx="6" cy="6.5" r="2.6"/><circle cx="6" cy="17.5" r="2.6"/><path d="M8.2 8L20 18M8.2 16L20 6"/>', snd: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM15.5 9a4.2 4.2 0 010 6M18 6.5a8 8 0 010 11"/>', mute: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5zM16 9.5l5 5M21 9.5l-5 5"/>', check: '<path d="M4 12.5l5.5 5.5L20 6.5"/>', slow: '<path d="M2.6 12h.01M6.6 12h.01" stroke-width="2.6"/><circle cx="15" cy="12" r="5.4" fill="currentColor"/>', pause: '<path d="M8.6 6v12M15.4 6v12" stroke-width="3.4"/>', stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="1.2" fill="currentColor"/>', back: '<path d="M14.5 5L8 12l6.5 7"/>', next: '<path d="M9.5 5L16 12l-6.5 7"/>', down: '<path d="M5 9l7 6.5L19 9"/>'
 };
 const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON[n] || ''}</svg>`;
 
@@ -24,36 +24,63 @@ function wire(root, set, get) {
   return () => $$('[data-tg]', root).forEach(b => { const v = get(b.dataset.tg); if ((b.getAttribute('aria-pressed') === 'true') !== !!v) show(b, v); });
 }
 
+/* スーパースローの操作板：いまの段階、説明の文、一時停止・1歩・速さ。動きそのものは flow.js */
+class Slow {
+  constructor(box, o) {
+    if (Slow.now) Slow.now.o.off(); Slow.now = this; this.o = o;
+    box.innerHTML = '<div class="sls"><span>① 入力の取込み</span><span>② 演算</span><span>③ 出力の更新</span></div><p class="say"></p><div class="slc"><button type="button" data-s="toggle"></button><button type="button" data-s="step">1歩進む</button><button type="button" data-s="speed"></button><button type="button" data-s="off">終わる</button></div>';
+    const [P, , V] = $$('[data-s]', box), L = $$('.sls span', box), T = $('.say', box), N = { wait: ['loop', 'もう1周'], run: ['pause', '止める'], halt: ['play', '続ける'] };
+    $$('[data-s]', box).forEach(b => { b.onclick = () => { G.SND.wake(); G.SND.click(); const k = b.dataset.s; k === 'off' ? o.off() : this.f[k](); }; });
+    this.f = new G.FLOW.Flow(Object.assign({ say: (t, ph) => { T.innerHTML = rich(t); L.forEach((e, i) => e.classList.toggle('on', i === ph)); }, turn: f => { const n = N[f.mode === 'wait' ? 'wait' : f.halt ? 'halt' : 'run']; P.innerHTML = icon(n[0]) + n[1]; V.textContent = '速さ ' + ['½', '1', '2'][f.sp] + '倍'; } }, o));
+  }
+  end() { this.f.end(); if (Slow.now === this) Slow.now = null; }
+}
+
 /* 教材の中の動くラダー */
 class Demo {
   constructor(box, o) {
     this.o = o; box.className = 'demo'; const p = fromIL(o.il, 3); this.p = p;
     const tg = o.tg || [], pr = o.press || [];
-    box.innerHTML = `${o.mech ? `<svg viewBox="160 26 180 ${o.mech ? 190 : 0}" class="fsvg" style="max-width:260px">${G.FIG.ppSvg()}</svg>` : ''}<div class="ld"></div><div class="dio"><div>${[...pr.map(x => [x, 0]), ...tg.map(x => [x, 1])].sort((a, b) => parseInt(a[0].slice(1)) - parseInt(b[0].slice(1))).map(([x, t]) => pbHtml(x, { tg: t })).join('')}</div><div>${(o.out || []).map(y => `<div class="lm" data-y="${y}" style="--pc:${yc(y)}"><i></i>${y}</div>`).join('')}${(o.vals || []).map(d => `<div class="vl" data-d="${d}">${d}<b>0</b></div>`).join('')}</div></div>${o.sig ? '<canvas></canvas>' : ''}`;
+    box.innerHTML = `${o.mech ? `<svg viewBox="160 26 180 ${o.mech ? 190 : 0}" class="fsvg" style="max-width:260px">${G.FIG.ppSvg()}</svg>` : ''}<div class="ld"></div><div class="dft"><div class="dio"><div>${[...pr.map(x => [x, 0]), ...tg.map(x => [x, 1])].sort((a, b) => parseInt(a[0].slice(1)) - parseInt(b[0].slice(1))).map(([x, t]) => pbHtml(x, { tg: t })).join('')}</div><div>${(o.out || []).map(y => `<div class="lm" data-y="${y}" style="--pc:${yc(y)}"><i></i>${y}</div>`).join('')}${(o.vals || []).map(d => `<div class="vl" data-d="${d}">${d}<b>0</b></div>`).join('')}</div></div><div class="slw"></div></div>${o.sig ? '<canvas></canvas>' : ''}`;
     this.sim = new G.SIM.Sim(o.mech ? { plant: { ppAuto: false } } : { bench: true });
     if (o.mech === 2) this.sim.plant.pp.stuck = 'h';
     for (const k in o.init || {}) this.sim.set(k, o.init[k]);
     this.sim.load(p); this.lad = new Ladder($('.ld', box), {}); this.lad.set(p);
     this.box = box; this.ac = 0; this.k = 0;
-    this.refresh = wire(box, (x, v) => this.sim.set(x, v), x => this.sim.on(x));
+    this.on = new Map(); this.off = new Map();      // 素早いタップでも、必ず数スキャンは押したことにする
+    wire(box, (x, v) => { const s = this.sim; if (!pr.includes(x)) return s.set(x, v); if (this.sl) return this.sl.f.input(x, v); if (v) { this.on.set(x, s.ms); this.off.delete(x); s.set(x, 1); } else if (s.ms - this.on.get(x) < 50 && !o.slow) this.off.set(x, this.on.get(x) + 50); else s.set(x, 0); }, x => this.sim.on(x));
     if (o.sig) this.live = new G.CHART.Live($('canvas', box), o.sig, 10000);
-    this.y = $$('[data-y]', box); this.d = $$('[data-d]', box); this.slow = { p: 0, i: 0 };
+    this.y = $$('[data-y]', box); this.d = $$('[data-d]', box); this.slow = { p: 0, i: 0 }; this.entry();
   }
+  entry() { const w = $('.slw', this.box); w.innerHTML = `<button type="button" class="btn sm slb">${icon('slow')}スーパースローで見る</button>`; w.firstChild.onclick = () => { G.SND.wake(); G.SND.click(); this.slowOn(); }; }
+  slowOn() {
+    const b = this.box, S = b.closest('.scroll'), ft = $('.dft', b), z = this.slow, c = this.sim.plc, q = (a, n) => $(`[data-${a}="${n}"] i`, b);
+    if (z.on) { while (++z.i < c.code.length) c.exec(c.code[z.i]); c.refreshOut(); c.end(); z.on = 0; }
+    const area = () => { const s = S.getBoundingClientRect(), f = ft.getBoundingClientRect(); return { left: s.left, right: s.right, top: s.top, bottom: Math.min(f.top, s.bottom) }; };
+    const mc = this.o.mech && $('.fsvg', b); if (mc) $('.dio', b).firstElementChild.after(mc);      // 機械の絵は、いつも見えるように下の板へ移す
+    b.classList.add('sl'); this.lad.tick(c, true); this.off.forEach((t, x) => this.sim.set(x, 0)); this.off.clear();
+    this.sl = new Slow($('.slw', b), { sim: this.sim, lad: this.lad, src: x => q('pb', x) || q('tg', x) || (this.o.mech ? $('.car .cb', b) : null), dst: y => q('y', y), clip: area, after: () => this.live && this.live.sample(this.sim), vals: () => this.nums(), hold: (x, v) => { const e = $(`[data-pb="${x}"]`, b); if (e) e.classList.toggle('on', !!v); }, off: () => this.slowOff(),
+      follow: e => { const a = area(), r = e.getBoundingClientRect(); let d = 0; if (r.bottom > a.bottom + 1) d = r.bottom - a.bottom + 8; if (r.top - d < a.top - 1) d = r.top - a.top - 8; if (d) S.scrollBy({ top: d, behavior: 'smooth' }); } });
+  }
+  slowOff() { if (!this.sl) return; this.sl.end(); this.sl = null; this.box.classList.remove('sl'); if (this.o.mech) this.box.prepend($('.fsvg', this.box)); this.entry(); }
+  nums() { this.d.forEach(e => { const b = e.lastElementChild, v = String(this.sim.word(e.dataset.d)); if (b.textContent !== v) b.textContent = v; }); }
+  rest() { if (this.sl) this.sl.f.rest(); }
   tick(ms) {
     const s = this.sim;
-    if (this.o.slow) this.slowTick(ms);
-    else { this.ac = Math.min(120, this.ac + ms); while (this.ac >= 10) { this.ac -= 10; s.step(); if (this.live) this.live.sample(s); } }
-    this.lad.tick(s.plc, true, this.o.slow ? this.slow.i : undefined);
+    if (this.sl) this.sl.f.tick(ms);
+    else if (this.o.slow) this.slowTick(ms);
+    else { this.ac = Math.min(120, this.ac + ms); while (this.ac >= 10) { this.ac -= 10; s.step(); if (this.live) this.live.sample(s); this.off.forEach((t, x) => { if (s.ms >= t) { this.off.delete(x); s.set(x, 0); } }); } }
+    if (!this.sl) this.lad.tick(s.plc, true, this.o.slow ? this.slow.i : undefined);
     const O = s.outputs(); this.y.forEach(e => e.classList.toggle('on', !!O[dev(e.dataset.y).n]));
-    if (++this.k % 4 === 0) { this.d.forEach(e => { const b = e.lastElementChild, v = String(s.word(e.dataset.d)); if (b.textContent !== v) b.textContent = v; }); if (this.live) this.live.draw(); if (this.o.mech) { G.FIG.ppDraw(this.box, s.plant); } }
+    if (++this.k % 4 === 0) { if (!this.sl || this.sl.f.mode === 'wait') this.nums(); if (this.live && !this.sl) this.live.draw(); if (this.o.mech) { G.FIG.ppDraw(this.box, s.plant); } }
   }
   slowTick(ms) { const z = this.slow, c = this.sim.plc; z.p += ms; if (z.p < 650) return; z.p = 0; if (!z.on) { z.on = 1; z.i = 0; c.refreshIn(this.sim.inputs()); c.begin(10); } else z.i++; if (z.i < c.code.length) c.exec(c.code[z.i]); else { c.refreshOut(); c.end(); z.on = 0; z.i = null; } }
-  dispose() { this.lad.dispose(); }
+  dispose() { this.slowOff(); this.lad.dispose(); }
 }
 
 /* 見えている部品だけ動かす */
 class Stage {
-  constructor(root) { this.l = []; this.vis = new Set(); this.io = new IntersectionObserver(es => es.forEach(e => (e.isIntersecting ? this.vis.add(e.target) : this.vis.delete(e.target))), { root, rootMargin: '40px' }); }
+  constructor(root) { this.l = []; this.vis = new Set(); this.io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) return this.vis.add(e.target); this.vis.delete(e.target); const q = this.l.find(x => x[0] === e.target); if (q && q[1].rest) q[1].rest(); }), { root, rootMargin: '40px' }); }
   add(e, o) { if (!o || !o.tick) return; this.l.push([e, o]); this.io.observe(e); }
   tick(ms) { this.l.forEach(([e, o]) => { if (this.vis.has(e)) o.tick(ms); }); }
   dispose() { this.io.disconnect(); this.l.forEach(([, o]) => o.dispose && o.dispose()); }
@@ -120,7 +147,8 @@ class Palette {
   draw() {
     const c = this.get(), out = this.isOut(), S = this.slots(c), P = (k, t, i, on) => `<button type="button" class="pk ${i ? '' : 'txt'} ${on ? 'on' : ''}" data-k="${k}">${i ? sv(i) : ''}${t}</button>`;
     if (this.kp) return this.keypad();
-    let h = '';
+    const tip = S.length ? '' : out ? '右端のマスには、出力する命令を置きます' : c && c.t === 'H' ? '線の上に、接点を重ねて置けます' : this.s.r > 0 ? 'ここに置くと、上の段と並列（OR）になります' : '置きたい接点を選んでください', n = this.o.hist();
+    let h = `<div class="pt"><button type="button" data-k="UNDO" aria-label="元に戻す" ${n[0] ? '' : 'disabled'}>${icon('undo')}</button><button type="button" data-k="REDO" aria-label="やり直す" ${n[1] ? '' : 'disabled'}>${icon('redo')}</button><span>${tip}</span><button type="button" class="cl" data-k="CLOSE">閉じる${icon('down')}</button></div>`;
     if (!out) h += `<div class="pr">${P('NO', 'a接点', 'NO', c && c.t === 'NO')}${P('NC', 'b接点', 'NC', c && c.t === 'NC')}${P('P', '立上り', 'P', c && c.t === 'P')}${P('F', '立下り', 'F', c && c.t === 'F')}${P('CMP', '比較', 'CMP', c && CMP[c.t])}${P('H', '横線', 'H', c && c.t === 'H')}${P('V', '縦線', 'V', this.vOn())}${P('DEL', '消す', 'DEL')}</div>`;
     else { const o = c && c.op, inf = o && opInfo(o), b = inf && inf.base, t0 = c && c.a && c.a[0] || ''; h += `<div class="pr">${P('OUT', '出力', 'OUT', o === 'OUT' && !/^(T|ST|C)\d/.test(t0))}${P('SET', 'SET', 0, o === 'SET')}${P('RST', 'RST', 0, o === 'RST')}${P('TIM', 'タイマ', 0, o === 'OUT' && /^(T|ST)\d/.test(t0))}${P('CNT', 'カウンタ', 0, o === 'OUT' && /^C\d/.test(t0))}${P('MOV', '転送', 0, b === 'MOV')}${P('MORE', 'その他', 0, this.more || OTHER.some(x => x[0] === b))}${P('DEL', '消す', 'DEL')}</div>`; if (this.more || OTHER.some(x => x[0] === b)) h += `<div class="pr">${OTHER.map(([k, t]) => P(k, t, 0, b === k)).join('')}</div>`; }
     if (S.length) {
@@ -128,7 +156,7 @@ class Palette {
       if (S.length > 1 || (c && CMP[c.t]) || (inf && inf.p)) h += `<div class="slot">${out ? `<span>${esc(c.op)}</span>` : ''}${S.map((s, i) => `${!out && i === 1 ? `<select id="cmpop" aria-label="比較の種類" style="height:38px;border-radius:5px;background:var(--plate);border:0;padding:0 6px;font-weight:700">${[['=', '＝'], ['<>', '≠'], ['>', '＞'], ['<', '＜'], ['>=', '≧'], ['<=', '≦']].map(([v, t]) => `<option value="${v.replace('<', '&lt;')}" ${c.t === v ? 'selected' : ''}>${t}</option>`).join('')}</select>` : ''}<button type="button" data-slot="${i}" class="${i === this.arg ? 'on' : ''}">${s.v || '？'}${s.k ? (/^(T|ST)/.test(c.a[0]) && /^K/.test(s.v || '') ? `（${(+s.v.slice(1) / 10).toFixed(1)}秒）` : '（回数）') : ''}</button>`).join('')}${inf && inf.p ? `<button type="button" data-p="1" class="${inf.pulse ? 'on' : ''}">${inf.pulse ? '1回だけ' : '毎スキャン'}</button>` : ''}</div>`;
       const num = a.kind === 's' && /^K/.test(a.v || 'K');
       h += `<div class="pr"><button type="button" class="dc kb" data-kb="1" aria-label="番号を入力">${sv('KEY')}</button>${num && a.v ? [-10, -1, 1, 10].map(n => `<button type="button" class="dc k-K" data-step="${n}"><b>${n > 0 ? '＋' : '−'}${Math.abs(n)}</b><small>${a.k && /^(T|ST)/.test(c.a[0]) ? (Math.abs(n) / 10).toFixed(1) + '秒' : '値'}</small></button>`).join('') : ''}${this.chips(a.kind).map(s => `<button type="button" class="dc k-${dev(s).k === 'KN' || dev(s).k === 'H' ? 'K' : dev(s).k} ${a.v === s ? 'on' : ''}" data-dv="${s}"><b>${s}</b><small>${esc(this.o.cm(s) || '・')}</small></button>`).join('')}</div>`;
-    } else h += `<p class="cap" style="padding:0 14px 4px">${out ? '右端のマスには、出力する命令を置きます。' : c && c.t === 'H' ? '線の上に、接点を重ねて置けます。' : this.s.r > 0 ? 'ここに接点を置くと、上の段と並列（OR）につながります。' : '置きたい接点を選んでください。'}</p>`;
+    }
     this.b.innerHTML = h; const q = $('#cmpop', this.b); if (q) q.onchange = () => this.edit(() => { c.t = q.value; });
   }
   vOn() { const r = this.o.prog().rungs[this.s.i], w = r.rows[this.s.r + 1]; return !!(w && w.v[this.s.c + 1]); }
@@ -141,7 +169,7 @@ class Palette {
     if (d.step) { const a = this.slots(c)[this.arg]; return this.edit(() => a.set('K' + Math.max(-32768, Math.min(32767, +a.v.slice(1) + +d.step)))); }
     if (d.p) return this.edit(() => { const i = opInfo(c.op); c.op = i.pulse ? i.base : i.base + 'P'; });
     if (d.dv) return this.put(d.dv);
-    if (!d.k) return;
+    if (!d.k) return; if (d.k === 'CLOSE') return this.o.close(); if (d.k === 'UNDO' || d.k === 'REDO') return this.o.undo(d.k === 'UNDO');
     if (d.k === 'MORE') { this.more = !this.more; return this.draw(); }
     if (d.k === 'DEL') return this.edit(R => EDIT.del(R, r, x));
     if (d.k === 'V') return this.edit(R => EDIT.vline(R, r, x + 1));
@@ -173,5 +201,5 @@ class Palette {
   key(t) { const k = this.kp, d = t.dataset; if (d.ty) { k.ty = d.ty; k.n = k.ty === 'X' || k.ty === 'Y' ? k.n.replace(/[^0-7]/g, '') : k.n; } else if (d.n === 'esc') this.kp = null; else if (d.n === 'del') k.n = k.n.slice(0, -1); else if (d.n === '-') k.neg = !k.neg; else if (d.n === 'ok') { const v = dev(k.ty + (k.neg ? '-' : '') + k.n); this.kp = null; if (v) return this.put(v.s); } else if (d.n && k.n.length < 5) k.n += d.n; this.draw(); }
 }
 const okFor = (op, s) => { const d = dev(s); return d && (op === 'RST' ? !/^(X|SM)$/.test(d.k) : /^(Y|M)$/.test(d.k)); };
-G.UI = { $, $$, el, tube, rich, icon, pbHtml, wire, Demo, Stage, lesson, resultHtml, resultChart, Palette, yc, esc };
+G.UI = { $, $$, el, tube, rich, icon, pbHtml, wire, Slow, Demo, Stage, lesson, resultHtml, resultChart, Palette, yc, esc };
 })(window);

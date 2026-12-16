@@ -36,8 +36,8 @@ class Sim {
     for (const k in this.fy) this.yo[k] = this.fy[k];
     return this.yo;
   }
-  step() {
-    this.plc.scan(this.inputs(), DT);
+  step() { this.plc.scan(this.inputs(), DT); this.tail(); }
+  tail() {                                  // PLCの1周のあと：設備と時計を10ms進める
     if (this.plant) this.plant.step(DT / 1000, this.outputs(), this.plc.m.D);
     this.ms += DT;
     if (this.tr) this.tr.sample(this);
