@@ -1,0 +1,18 @@
+{
+  "name": "SAFETY道場",
+  "short_name": "SAFETY道場",
+  "description": "3Dの安全道場で、ロボットの危険をダミー人形と体感しながら、リスクアセスメントを学ぶアプリ。自分の職場の表も作れます。",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffc91f",
+  "theme_color": "#ffc91f",
+  "lang": "ja",
+  "categories": ["education", "business", "utilities"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
