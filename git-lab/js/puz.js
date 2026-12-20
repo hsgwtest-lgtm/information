@@ -24,6 +24,7 @@ q('1-2', '変えて、記録する', {
   why: '「**変える → 乗せる → 記録する**」。この3つのくり返しが、Gitのきほんです。'
 });
 q('1-3', '前の姿を見に行く', {
+  say: (r, W) => (r.name !== 'switch' && r.name !== 'checkout' ? '' : cur(W) ? 'いちばん新しい姿に戻りました。見に行っただけなので、何も変わっていません' : '**そのときの姿**が、机に出てきました。新しい記録は、棚に残っています'),
   task: 'いちばん左の、**はじめの姿**を机に出して見てください。見終わったら、いちばん新しい姿に戻ります。', set: [...B.全部, 'e からだ=黄 あたま=ぼうし', 'git add .', 'git commit -m "黄色とぼうし"'], cmd: ['switch', 'log'],
   cond: [['はじめの姿を、机に出して見た', W => W.c.seen && W.c.seen.includes(all(W.me, at(W, 'main')).find(h => !W.me.db[h].p.length))], ['いちばん新しい姿に戻った', W => cur(W) === 'main' && W.c.seen && W.c.seen.length > 1]],
   hint: ['`git switch --detach` のあとに、棚のいちばん左のケースをタップします。', '戻るときは `git switch main` です。main は、いちばん新しい記録に付いている名札です。'], ans: ['git switch --detach main~4', 'git switch main'],
@@ -33,7 +34,7 @@ q('1-3', '前の姿を見に行く', {
 /* ================= 入門2：記録までの3つの場所 ================= */
 q('2-1', '色だけを記録する', {
   task: '色と目の、2つを変えました。**色だけ**を記録して、目の変更は机に残してください。', set: [...B.顔, 'e からだ=赤 目=ほし'], cmd: ['add', 'commit'],
-  cond: [['赤い姿を記録した', W => L(W).body === '赤'], ['記録した姿の目は、まるのまま', W => L(W).eye === 'まる' && L(W).body === '赤'], ['机には、ほしの目が残っている', W => /目: ほし/.test(W.me.wt['face.txt']) && st(W).un.some(x => x[1] === 'face.txt')]],
+  cond: [['赤い姿を記録した', W => L(W).body === '赤'], ['記録した姿の目は、まるのまま', W => L(W).eye === 'まる' && L(W).body === '赤'], ['机には、ほしの目が残っている', W => L(W).body === '赤' && /目: ほし/.test(W.me.wt['face.txt']) && st(W).un.some(x => x[1] === 'face.txt')]],
   hint: ['`git add .` だと、2つとも乗ってしまいます。', '色は `color.txt` に書いてあります。これだけをステージに乗せます。'], ans: ['git add color.txt', 'git commit -m "からだを赤にした"'],
   why: 'コミットに入るのは、**ステージに乗せた物だけ**です。変えた物が机にたくさんあっても、記録する物を選べます。'
 });
@@ -73,7 +74,7 @@ q('4-1', '書きかけを捨てる', {
 });
 q('4-2', 'ステージから下ろす', {
   task: '`git add .` で、2つとも乗せてしまいました。**目の変更だけ下ろして**、色だけを記録してください。目の変更は、机に残します。', set: [...B.全部, 'e からだ=赤 目=ハート', 'git add .'], cmd: ['status', 'restore', 'add', 'commit'],
-  cond: [['赤い姿を記録した', W => L(W).body === '赤'], ['目の変更は、記録していない', W => L(W).body === '赤' && L(W).eye === 'まる'], ['机には、ハートの目が残っている', W => /目: ハート/.test(W.me.wt['face.txt'])]],
+  cond: [['赤い姿を記録した', W => L(W).body === '赤'], ['目の変更は、記録していない', W => L(W).body === '赤' && L(W).eye === 'まる'], ['机には、ハートの目が残っている', W => L(W).body === '赤' && /目: ハート/.test(W.me.wt['face.txt'])]],
   hint: ['`--staged` を付けた `git restore` は、ステージから下ろすだけです。', '`git restore --staged face.txt` のあとで、コミットします。'], ans: ['git restore --staged face.txt', 'git commit -m "からだを赤にした"'],
   why: '同じ `restore` でも、`--staged` が**あるとステージ**から、**ないと机**から戻します。机の書きかけを消したくないときは、付け忘れに注意です。'
 });
@@ -93,7 +94,7 @@ q('5-1', 'いらないファイルを無視する', {
 });
 q('5-2', '鍵を、記録から外す', {
   task: '秘密の `key.txt` を、コミットに入れてしまいました。ファイルは手もとに残したまま、**これからの記録から外して**ください。また入らないように、無視の決まりも書きます。', set: [...B.部品, 'w key.txt ABCD-1234-秘密', 'git add .', 'git commit -m "鍵が入ってしまった"'], cmd: ['status', 'add', 'commit', 'rm', 'log'], file: '.gitignore', pick: { '.gitignore': ['key.txt', '*.log', '*.txt'] },
-  cond: [['最後のコミットに、key.txt がない', W => !fl(W, 'HEAD')['key.txt'] && cnt(W) > 4], ['手もとの key.txt は、残っている', W => 'key.txt' in W.me.wt], ['key.txt を無視する決まりを記録した', W => Z.ignorer(fl(W, 'HEAD')['.gitignore'])('key.txt') && !Z.ignorer(fl(W, 'HEAD')['.gitignore'])('color.txt')]],
+  cond: [['最後のコミットに、key.txt がない', W => !fl(W, 'HEAD')['key.txt'] && cnt(W) > 4], ['手もとの key.txt は、残っている', W => !fl(W, 'HEAD')['key.txt'] && 'key.txt' in W.me.wt], ['key.txt を無視する決まりを記録した', W => Z.ignorer(fl(W, 'HEAD')['.gitignore'])('key.txt') && !Z.ignorer(fl(W, 'HEAD')['.gitignore'])('color.txt')]],
   hint: ['`.gitignore` に書いても、**もう記録に入っているファイル**は外れません。', '`git rm --cached key.txt` で、手もとに残したまま、Gitの管理から外します。', 'そのあと `.gitignore` を乗せて、コミットします。'], ans: ['w .gitignore key.txt', 'git rm --cached key.txt', 'git add .gitignore', 'git commit -m "鍵を管理から外した"'],
   why: '最後のコミットからは消えましたが、**1つ前のコミットには、鍵が残っています**。もしGitHubへ送っていたら、消すより先に、その鍵を無効にして作り直します。'
 });
@@ -107,7 +108,7 @@ q('6-1', '枝を作って、ためす', {
 });
 q('6-2', '枝を行き来する', {
   task: '`hat` で作業をしていたら、`main` の色を**赤**にしてほしいと頼まれました。`main` に移って、赤い姿を記録してください。', set: [...B.部品, 'git switch -c hat', 'e あたま=ぼうし', 'git commit -am "ぼうしをのせた"'], cmd: ['switch', 'branch', 'add', 'commit', 'status'], file: 'color.txt',
-  cond: [['main の先頭は、赤い姿', W => L(W, 'main').body === '赤'], ['hat は、青のまま', W => L(W, 'hat').body === '青' && at(W, 'hat') === old(W, 'hat')], ['いま、main にいる', W => cur(W) === 'main' && L(W, 'main').body === '赤']],
+  cond: [['main の先頭は、赤い姿', W => L(W, 'main').body === '赤'], ['hat は、青のまま', W => L(W, 'main').body === '赤' && L(W, 'hat').body === '青' && at(W, 'hat') === old(W, 'hat')], ['いま、main にいる', W => cur(W) === 'main' && L(W, 'main').body === '赤']],
   hint: ['`git switch main` で移ります。机のロボットのぼうしが、どうなるか見ていてください。', '移ったら、色を赤に変えて、記録します。'], ans: ['git switch main', 'e からだ=赤', 'git add color.txt', 'git commit -m "からだを赤にした"'],
   why: '枝を移ると、**机の上のファイルが、その枝の姿に入れかわります**。ぼうしが消えたように見えても、hat の枝に残っているので安心です。'
 });
@@ -269,7 +270,7 @@ q('14-1', '送ったものは、打ち消す', {
 });
 q('14-2', 'コミットだけ取り消す', {
   task: 'コミットを1つ、早まって作ってしまいました。まだ送っていません。**コミットだけを取り消して**、変更は机に残してください。', set: [...B.部品, ...LINK, 'e からだ=桃 あたま=リボン', 'git commit -am "まだ途中なのに記録した"'], cmd: ['reset', 'revert', 'restore', 'status', 'log'],
-  cond: [['main が、GitHubと同じ所に戻った', W => at(W, 'main') === hat(W)], ['変更は、机に残っている', W => /桃/.test(W.me.wt['color.txt']) && /リボン/.test(W.me.wt['parts.txt'])], ['打ち消すコミットは、増えていない', W => cnt(W, 'main') === 3]],
+  cond: [['main が、GitHubと同じ所に戻った', W => at(W, 'main') === hat(W)], ['変更は、机に残っている', W => at(W, 'main') === hat(W) && /桃/.test(W.me.wt['color.txt']) && /リボン/.test(W.me.wt['parts.txt'])], ['打ち消すコミットは、増えていない', W => cnt(W, 'main') === 3]],
   hint: ['`git reset` は、枝の名札を、前のコミットへ戻します。', '`HEAD~1` は「1つ前」という意味です。', '`--hard` を付けると、机の変更まで消えてしまいます。'], ans: ['git reset HEAD~1'],
   why: '`reset` は、**名札を後ろへ動かす**コマンドです。送る前の、自分だけの歴史なら、こうして整えられます。**送ったあとなら revert、送る前なら reset** と覚えます。'
 });
@@ -349,7 +350,7 @@ q('18-2', '並べかえて、1つ消す', {
 });
 q('18-3', '1つを、2つに分ける', {
   task: '最後のコミットに、**色とぼうしの、2つの変更**がまざっています。1つずつのコミットに、分け直してください。', set: [...B.部品, 'e からだ=水色 あたま=ぼうし', 'git commit -am "いろいろ変えた"'], cmd: ['reset', 'add', 'commit', 'rebase', 'status', 'diff'],
-  cond: [['「いろいろ変えた」が、なくなった', W => !all(W.me, at(W, 'main')).includes(old(W, 'main'))], ['2つのコミットに分かれた', W => cnt(W, 'main') === 5 && one(W, at(W, 'main')) && one(W, at(W, 'main~1'))], ['さいごの姿は、水色でぼうし', W => clean(W) && L(W, 'main').body === '水色' && L(W, 'main').head === 'ぼうし']],
+  cond: [['「いろいろ変えた」が、なくなった', W => !all(W.me, at(W, 'main')).includes(old(W, 'main'))], ['2つのコミットに分かれた', W => cnt(W, 'main') === 5 && one(W, at(W, 'main')) && one(W, at(W, 'main~1'))], ['さいごの姿は、水色でぼうし', W => !all(W.me, at(W, 'main')).includes(old(W, 'main')) && clean(W) && L(W, 'main').body === '水色' && L(W, 'main').head === 'ぼうし']],
   hint: ['まず `git reset HEAD~1` で、コミットだけを取り消します。変更は、机に残ります。', 'あとは、Term 2と同じです。1つずつ乗せて、2回コミットします。'], ans: ['git reset HEAD~1', 'git add color.txt', 'git commit -m "からだを水色にした"', 'git add parts.txt', 'git commit -m "ぼうしをのせた"'],
   why: '大きなコミットは、**いったんほどいて**、作り直せます。入門で習った「選んで乗せる」が、ここでも生きています。'
 });
@@ -393,8 +394,147 @@ q('20-3', '卒業課題', {
   auto: W => { const p = W.hub.prs.find(x => x.st === 'open'); if (p && HL(W, p.head).head === 'ぼうし' && G.HUB.checks(W.hub, hat(W, p.head)).every(r => r.ok) && !p.rev.some(r => r.ok)) { G.HUB.review(W, W.hub, p, { by: 'けん', ok: true, t: '検査も緑ですね。とてもよいです。' }); return 'けんさんが、承認しました'; } },
   cond: [['GitHubの main が、ぼうしの姿', W => HL(W).head === 'ぼうし' && HL(W).body === '水色'], ['検査と承認を通して、マージした', W => W.hub.prs.some(p => p.st === 'merged' && p.rev.some(r => r.ok))], ['Issue #1 が閉じた', W => W.hub.issues[0].st === 'closed'], ['手もとの main も、最新', W => at(W, 'main') === hat(W) && HL(W).head === 'ぼうし']],
   hint: ['まず `git pull` で、main を最新にしておくと、あとが楽です。', '`git switch -c hat` → ぼうしをのせる → add → commit → `git push -u origin hat`。', 'プルリクエストの説明に `Fixes #1` を選びます。マージしたら、main に移って `git pull` です。'], ans: ['git pull', 'git switch -c hat', 'e あたま=ぼうし', 'git add parts.txt', 'git commit -m "ぼうしをのせた"', 'git push -u origin hat', 'web pr hat :: ぼうしをのせる :: Fixes #1', 'web merge 2', 'git switch main', 'git pull'],
-  why: 'おめでとうございます。これが、世界中のチームが毎日くり返している流れです。**小さく変えて、記録して、見てもらって、合わせる**。もう、自分の手でできます。'
+  why: 'おめでとうございます。これが、世界中のチームが毎日くり返している流れです。**小さく変えて、記録して、見てもらって、合わせる**。もう、自分の手でできます。このあとの「発展」は、必要になったときに開いてください。'
 });
+
+/* ---- 2つ以上の作業フォルダ、もう1台のPCを見る物さし ---- */
+const mine = W => (W.pc ? W.you : W.me), yours = W => (W.pc ? W.me : W.you), RL = (R, r) => { const h = R && S.rev(R, r || 'HEAD'); return h ? RO.look(G.HUB.files(R, h)) : { has: {}, more: [] }; }, dirOf = (W, b) => S.folders(W.me).find(f => f.b === b), alone = W => S.folders(W.me).length === 1, sentBox = W => (W.sent || []).filter(x => !x.pc && x.k === 'box').map(x => S.inside(W, yours(W).out[x.n])).filter(Boolean), has = (R, h, f) => f in G.HUB.files(R, h);
+/* 前に渡した箱は片づけておく */
+const sweep = W => { W.me.out = {}; W.you.out = {}; W.sent = []; }, MIDORI = ['you みどり製作所', 'git bundle create ../robo.bundle --all', 'give! robo.bundle', '@ git clone robo.bundle', sweep];
+
+/* ================= 発展21：作業場所を増やす（worktree） ================= */
+q('21-1', 'となりのフォルダで直す', {
+  task: '`hat` で書きかけの途中に、`main` の色を急いで**赤**にしてほしいと頼まれました（16-1と同じ場面です）。こんどは書きかけを動かさず、**となりに `../robo-fix` というフォルダ**を作って `main` を開き、そこで直してください。', set: [...B.部品, 'git switch -c hat', 'e あたま=ぼうし', 'git commit -am "ぼうしをのせた"', 'e 手=ブラシ'], cmd: ['worktree', 'cd', 'add', 'commit', 'status', 'switch', 'branch'], file: 'color.txt', dir: ['../robo-fix'],
+  cond: [['となりのフォルダで、main を開いた', W => did(W, /^git worktree add/) && (!alone(W) || L(W, 'main').body === '赤')], ['main が、赤い姿になった', W => L(W, 'main').body === '赤'], ['hat の机は、書きかけのまま', W => { const f = dirOf(W, 'hat'); return L(W, 'main').body === '赤' && !!f && RO.look(f.wt).hand === 'ブラシ' && at(W, 'hat') === old(W, 'hat') && !W.me.stash.length; }]],
+  hint: ['`git worktree add` のあとに、新しいフォルダの場所と、開きたい枝を書きます。', '`cd ../robo-fix` で、となりのフォルダへ移ります。机のまん中の、小さなロボットをタップしても移れます。', '移った先で、色を赤にして、いつもどおり add と commit をします。'], ans: ['git worktree add ../robo-fix main', 'cd ../robo-fix', 'e からだ=赤', 'git add color.txt', 'git commit -m "からだを赤にした"'],
+  why: '**作業フォルダ（worktree）は、いくつでも作れます**。歴史は1つを共有しているので、どちらで記録しても、同じ棚に並びます。書きかけを片づけずに、別の仕事ができます。'
+});
+q('21-2', '終わった机を、片づける', {
+  task: '`robo-fix` のフォルダで、`fix` の直しが終わっています。`main` に**取り込んで**から、いらなくなった**フォルダと枝を、両方とも**片づけてください。', set: [...B.部品, 'git worktree add -b fix ../robo-fix', 'cd ../robo-fix', 'e ランプ=黄', 'git commit -am "ランプを黄色にした"', 'cd ../robo'], cmd: ['merge', 'worktree', 'branch', 'status', 'log'],
+  cond: [['main に、直しが入った', W => L(W, 'main').lamp === '黄'], ['となりのフォルダが、なくなった', W => L(W, 'main').lamp === '黄' && alone(W)], ['fix の名札も、外れた', W => L(W, 'main').lamp === '黄' && !at(W, 'fix')]],
+  hint: ['先に `git merge fix` で、直しを `main` に入れます。', 'フォルダは `git worktree remove` で片づけます。', '枝の名札は、フォルダで開いている間は外せません。**フォルダ → 枝** の順に片づけます。'], ans: ['git merge fix', 'git worktree remove ../robo-fix', 'git branch -d fix'],
+  why: 'フォルダを片づけても、**枝とコミットは残ります**。枝もいらなければ、あとから外します。手で削除するより、`git worktree remove` のほうが、書きかけが残っていないかも確かめてくれます。'
+});
+q('21-3', '公開した版を、横で直す', {
+  task: '公開中の **v1.0.0** で、ランプがつかないと連絡がありました。`main` の机は**書きかけのまま**、となりに v1.0.0 から **`hotfix`** の枝を開いて、ランプを**緑**に直し、**v1.0.1** を付けます。そのあと `main` にも取り込んで、となりのフォルダを片づけてください。', set: [...B.部品, 'e からだ=橙 ランプ=消灯', 'git commit -am "公開の姿にした"', 'git tag -a v1.0.0 -m "はじめての公開"', 'e 手=ドリル', 'git commit -am "ドリルを作りかけ"', 'e あたま=かんむり'], cmd: ['worktree', 'cd', 'commit', 'tag', 'merge', 'status', 'log', 'branch'], name: ['hotfix', 'v1.0.1'], dir: ['../robo-hot'], file: 'color.txt',
+  cond: [['v1.0.1 で、ランプが緑', W => { const a = L(W, 'v1.0.1'); return a.lamp === '緑' && a.hand !== 'ドリル'; }], ['main にも、直しが入っている', W => { const a = L(W, 'main'); return a.lamp === '緑' && a.hand === 'ドリル'; }], ['main の机は、書きかけのまま', W => { const f = dirOf(W, 'main'); return !!at(W, 'v1.0.1') && !!f && RO.look(f.wt).head === 'かんむり' && L(W, 'main').head !== 'かんむり'; }], ['となりのフォルダを、片づけた', W => !!at(W, 'v1.0.1') && alone(W)]],
+  hint: ['`git worktree add -b hotfix ../robo-hot v1.0.0` で、**新しい枝を作りながら**、その版を開けます。', '移って直し、`git commit -am` で記録したら、`git tag -a v1.0.1` を付けます。', '`cd ../robo` で戻って `git merge hotfix`。さいごに `git worktree remove` です。'], ans: ['git worktree add -b hotfix ../robo-hot v1.0.0', 'cd ../robo-hot', 'e ランプ=緑', 'git commit -am "ランプを緑にした"', 'git tag -a v1.0.1 -m "不具合を直した"', 'cd ../robo', 'git merge hotfix', 'git worktree remove ../robo-hot'],
+  why: '`-b` を付けると、**枝を作る・フォルダを作る・開く**を、1回でできます。公開した版と、開発中の姿を**並べて動かせる**ので、見くらべながら直せるのも、よいところです。'
+});
+
+/* ================= 発展22：箱に詰めて渡す（bundle） ================= */
+q('22-1', '歴史ごと、箱に詰める', {
+  task: '協力会社の**みどり製作所**とは、GitHubを共有していません。そこで、リポジトリを**歴史ごと、1つのファイル**に詰めて渡します。`git bundle` で箱を作って渡し、相手のPCで開いてください。', set: [...B.部品, 'git switch -c hat', 'e あたま=ぼうし', 'git commit -am "ぼうしをのせた"', 'git switch main', 'you みどり製作所'], cmd: ['bundle', 'clone', 'switch', 'status', 'log'], box: ['../robo.bundle'],
+  cond: [['みどり製作所の机に、ロボットが出た', W => yours(W).on && !!RO.look(yours(W).wt).body], ['歴史も、全部届いた', W => all(yours(W), S.rev(yours(W), 'origin/main')).length === 3], ['hat の枝も、届いた', W => !!(S.rev(yours(W), 'origin/hat') || S.rev(yours(W), 'hat'))]],
+  hint: ['`git bundle create` のあとに、箱の名前と、詰める物を書きます。全部なら `--all` です。', '箱ができたら「robo.bundle」を押して、渡します。', '相手のPCでは、GitHubのURLのかわりに、箱の名前で `git clone` します。'], ans: ['git bundle create ../robo.bundle --all', 'give robo.bundle', 'git clone robo.bundle'],
+  why: '**bundle は、リポジトリをまるごと1つのファイルにした箱**です。ネットがつながらなくても、共有フォルダやUSBメモリで渡せます。相手は、GitHubと同じように clone や pull ができます。'
+});
+q('22-2', '増えた分だけ、渡す', {
+  task: 'みどり製作所には、前に **v1.0.0** まで渡してあります。そのあとに作った**2つのコミットだけ**を箱に詰めて渡し、相手の `main` を最新にしてください。', set: [...B.部品, 'git tag -a v1.0.0 -m "はじめての公開"', ...MIDORI, 'e あたま=ぼうし', 'git commit -am "ぼうしをのせた"', 'e からだ=橙', 'git commit -am "だいだい色にした"'], cmd: ['bundle', 'pull', 'fetch', 'merge', 'log', 'status'], box: ['../update.bundle'],
+  cond: [['箱に入れたのは、増えた分だけ', W => sentBox(W).some(b => b.need.length && b.commits.length === 2)], ['みどり製作所の main が、最新', W => S.rev(yours(W), 'main') === S.rev(mine(W), 'main')], ['机も、その姿になった', W => { const a = RO.look(yours(W).wt); return a.head === 'ぼうし' && a.body === '橙'; }]],
+  hint: ['範囲は `前に渡した所..いまの所` と書きます。ここでは `v1.0.0..main` です。', '渡したら、相手のPCで `git bundle verify` を使うと、開ける箱かどうかが分かります。', '`git pull` に、箱の名前と、枝の名前 `main` を続けます。'], ans: ['git bundle create ../update.bundle v1.0.0..main', 'give update.bundle', 'git pull ../update.bundle main'],
+  why: '続きだけの箱は、**前提のコミットを持っている相手だけ**が開けます。だから「**どこまで渡したか**」を覚えておくことが大事です。渡した所にタグを付けておくと、次も迷いません。'
+});
+q('22-3', '返ってきた直しを、もらう', {
+  task: 'みどり製作所が、直しを `fix.bundle` に詰めて**送り返して**くれました。中の枝 `fix` を、**手もとの枝として取り出し**、何が変わったかを見てから、`main` に合わせてください。', set: [...B.部品, 'git tag -a v1.0.0 -m "はじめての公開"', ...MIDORI, '@ git switch -c fix', '@ e ランプ=赤', '@ git commit -am "ランプを赤にした"', '@ e 手=ハサミ', '@ git commit -am "ハサミを付けた"', '@ git bundle create ../fix.bundle main..fix', '@ give! fix.bundle', 'e からだ=水色', 'git commit -am "水色にした"'], cmd: ['fetch', 'bundle', 'log', 'diff', 'merge', 'pull', 'branch'],
+  cond: [['直しを、枝 fix として取り出した', W => !!at(W, 'fix')], ['main に、直しが入った', W => { const a = L(W, 'main'); return a.lamp === '赤' && a.hand === 'ハサミ'; }], ['自分の変更も、残っている', W => { const a = L(W, 'main'); return a.lamp === '赤' && a.body === '水色'; }]],
+  hint: ['箱は、GitHubのように `git fetch` で開けます。', '`git fetch ../fix.bundle fix:fix` は「箱の中の fix を、手もとの fix として取り出す」という意味です。', '`git diff main fix` や `git log` で見てから、`git merge fix` です。'], ans: ['git fetch ../fix.bundle fix:fix', 'git diff main fix', 'git merge fix'],
+  why: '`fix:fix` は「**相手の枝：手もとの枝**」です。いきなり pull せず、枝として取り出せば、**中身を見てから**取り込めます。社外から届いた物なら、なおさらです。'
+});
+
+/* ================= 発展23：渡し方を選ぶ（archive・format-patch・am） ================= */
+q('23-1', 'ファイルだけを、渡す', {
+  task: '**お客さん**は、Gitを使っていません。公開した **v1.0.0** の**ファイルだけ**を `robo.zip` にまとめて、渡してください。作りかけのドリルは、入れてはいけません。', set: [...B.全部, 'e からだ=橙 あたま=かんむり', 'git commit -am "公開の姿にした"', 'git tag -a v1.0.0 -m "はじめての公開"', 'e 手=ドリル', 'git commit -am "ドリルを作りかけ"', 'e 目=ハート', 'you お客さん -'], cmd: ['archive', 'bundle', 'log', 'status'], zip: ['../robo.zip'], box: ['../robo.bundle'],
+  cond: [['お客さんの手もとに、ロボットが出た', W => !!RO.look(W.you.wt).body], ['作りかけのない、v1.0.0 の姿', W => { const a = RO.look(W.you.wt); return a.body === '橙' && a.head === 'かんむり' && a.hand !== 'ドリル' && a.eye !== 'ハート'; }]],
+  hint: ['`git archive` は、あるコミットのファイルだけを取り出して、まとめます。', '`-o` のあとに作るファイルの名前、さいごに、どの版かを書きます。'], ans: ['git archive -o ../robo.zip v1.0.0', 'give robo.zip'],
+  why: '`git archive` に入るのは、**そのコミットのファイルだけ**です。歴史も、書きかけも、`.gitignore` で無視した物も入りません。フォルダを手で zip にするより、入れまちがいがありません。'
+});
+q('23-2', '1つの直しを、手紙で', {
+  task: 'みどり製作所がほしいのは「**lamp: ランプを赤にした**」の**1つだけ**です。このコミットを**手紙（パッチ）**にして渡し、相手のPCで取り込んでください。', set: [...B.部品, 'git tag -a v1.0.0 -m "はじめての公開"', ...MIDORI, 'e 手=ドリル', 'git commit -am "try: ドリルを作りかけ"', 'e ランプ=赤', 'git commit -am "lamp: ランプを赤にした"', 'e からだ=桃', 'git commit -am "wip: 桃色をためす"'], cmd: ['format-patch', 'am', 'log', 'show', 'status', 'bundle'], box: ['../lamp.bundle'],
+  cond: [['みどり製作所の main で、ランプが赤', W => RL(yours(W), 'main').lamp === '赤'], ['ほかの変更は、入っていない', W => { const a = RL(yours(W), 'main'); return a.lamp === '赤' && a.body === '青' && a.hand === 'まる'; }], ['書いた人の名前が、残っている', W => { const Y = yours(W), k = Y.db[S.rev(Y, 'main')]; return RL(Y, 'main').lamp === '赤' && k.a.n === 'わたし' && k.c.n === 'みどり'; }]],
+  hint: ['`git format-patch -1` のあとに、そのコミットを続けます。`-1` は「1つだけ」という意味です。', 'できた `0001-lamp.patch` を渡します。', '相手のPCでは `git am` に、手紙の名前を続けます。'], ans: ['git format-patch -1 main~1', 'give 0001-lamp.patch', 'git am ../0001-lamp.patch'],
+  why: 'パッチは、**変わった行と、メモと、書いた人**が書いてある文字のファイルです。メールに付けて送れます。`git am` で取り込むと、コミットとして記録されます。cherry-pick を、離れた場所どうしでしたことになります。'
+});
+q('23-3', '相手に合わせて、渡し分ける', {
+  task: '3つの相手に、渡す物を用意してください。**お客さん**は、Gitなしで **v1.0.0 のファイルだけ**。**みどり製作所**は、**歴史ごと全部**。**あおば電機**は、いちばん新しい「lamp」の**直し1つだけ**です。', set: [...B.部品, 'e からだ=橙', 'git commit -am "公開の姿にした"', 'git tag -a v1.0.0 -m "はじめての公開"', 'e ランプ=赤', 'git commit -am "lamp: ランプを赤にした"'], cmd: ['archive', 'bundle', 'format-patch', 'log', 'status'], zip: ['../robo.zip'], box: ['../robo.bundle'],
+  cond: [['お客さん：v1.0.0 のファイルだけ', W => S.parcels(W, W.me).some(x => x.k === 'zip' && S.unzip(x.t).h === at(W, 'v1.0.0'))], ['みどり製作所：歴史が全部入った箱', W => S.parcels(W, W.me).some(x => { const b = x.k === 'box' && S.inside(W, x.t); return b && !b.need.length && b.refs.HEAD && b.refs[H + 'main'] === at(W, 'main'); })], ['あおば電機：lamp の手紙が1つ', W => { const l = S.parcels(W, W.me).filter(x => x.k === 'mail'); return l.length === 1 && /^lamp/.test(S.openLetter(l[0].t).s); }]],
+  hint: ['ファイルだけなら `git archive`、歴史ごとなら `git bundle`、直し1つなら `git format-patch` です。', '`git bundle create ../robo.bundle --all`。`--all` なら、はじめに開く枝の印（HEAD）も入ります。', 'いちばん新しいコミットの手紙は、`git format-patch -1` だけで作れます。'], ans: ['git archive -o ../robo.zip v1.0.0', 'git bundle create ../robo.bundle --all', 'git format-patch -1'],
+  why: '選ぶ目安は、**相手がGitを使うか、歴史が要るか**です。使わない人には zip。続きをいっしょに作る相手には bundle。変更を1つ提案するだけなら、パッチが軽くて確かです。'
+});
+
+/* ================= 発展24：渡す前に確かめる ================= */
+const KEY = [...B.顔, 'w key.txt ABCD-1234-秘密', 'git add .', 'git commit -m "通信の準備をした"', F('parts.txt'), 'git add .', 'git commit -m "手足をつけた"', 'd key.txt', 'git commit -am "いらない物を片づけた"', 'e あたま=ぼうし', 'git commit -am "ぼうしをのせた"'];
+q('24-1', '歴史の中を、点検する', {
+  task: '社外に渡す前の点検です。いまのフォルダに、鍵はありません。でも、**歴史の中**はどうでしょう。`key.txt` を**はじめて入れてしまった**コミットを見つけて、棚から選んでください。', set: KEY, cmd: ['log', 'show', 'status'], ask: 'これに決める', mute: 1,
+  cond: [['鍵が入ったコミットを選んだ', W => W.c.ans === at(W, 'main~3')]],
+  hint: ['`git log` のさいごに `-- ファイル名` を付けると、そのファイルを変えたコミットだけが出ます。', '`git log --oneline -- key.txt` と打ちます。いまはないファイルも、調べられます。', '出てきたうちの、**古いほう（下）**が、入れてしまったコミットです。棚のケースをタップして選びます。'], ans: ['git log --oneline -- key.txt', 'pick main~3'],
+  why: '「消した」コミットをしても、**消す前の姿は、歴史に残っています**。歴史ごと渡せば、鍵も渡ります。渡す前に、`git log -- ファイル名` で確かめる習慣を付けましょう。'
+});
+q('24-2', '鍵を、歴史から消す', {
+  task: 'みどり製作所へ、歴史ごと渡します。でも、途中のコミットに `key.txt` が残っています。いまいるのは、**渡すために写したフォルダ** `robo-out` です。鍵を**すべてのコミットから消して**、箱に詰めて渡してください。', set: [...KEY, 'you みどり製作所', SC.copied, W => { W.stay = 1; }], cmd: ['filter-repo', 'bundle', 'log', 'status'], box: ['../robo.bundle'],
+  cond: [['どのコミットにも、鍵がない', W => Object.values(W.me.refs).every(r => all(W.me, S.peel(W.me, r)).every(h => !has(W.me, h, 'key.txt')))], ['ほかの記録は、残っている', W => { const a = L(W, 'main'); return cnt(W, 'main') >= 4 && a.head === 'ぼうし' && a.eye === 'まる' && !all(W.me, at(W, 'main')).some(h => has(W.me, h, 'key.txt')); }], ['鍵の入っていない箱を、渡した', W => sentBox(W).some(b => !b.need.length && b.refs.HEAD) && sentBox(W).every(b => b.commits.every(h => !has(S.pool(W), h, 'key.txt')))]],
+  hint: ['`git filter-repo` は、歴史を全部作り直して、決めたファイルを取りのぞく道具です。', '`--path key.txt` で「このファイル」、`--invert-paths` で「それ**以外**を残す」という意味になります。', '終わったら、いつもどおり `git bundle create ../robo.bundle --all` で詰めて、渡します。'], ans: ['git filter-repo --path key.txt --invert-paths', 'git bundle create ../robo.bundle --all', 'give robo.bundle'],
+  why: 'コミットを**全部作り直した**ので、ハッシュが変わりました。だから、仕事用のフォルダではなく、写しの中でします。**一度でも外に出た鍵**は、歴史から消すより先に、無効にして作り直します。'
+});
+q('24-3', '仕上げ：社外と、ひとまわり', {
+  task: 'みどり製作所と、ひとまわりします。前に渡した **v1.0.0** から**増えた分だけ**を、箱に詰めて渡してください。すると、直しの入った **`fix.bundle`** が返ってきます。枝 `fix` として取り出し、`main` に合わせて、**v1.1.0** のタグを付けます。', set: [...B.全部, 'git tag -a v1.0.0 -m "はじめての公開"', ...MIDORI, 'e からだ=緑', 'git commit -am "みどり色にした"', 'e あたま=プロペラ', 'git commit -am "プロペラを付けた"', W => { W.stay = 1; }], cmd: ['bundle', 'fetch', 'log', 'diff', 'merge', 'tag', 'status'], box: ['../update.bundle'], name: ['v1.1.0'],
+  auto: W => { const x = (W.sent || []).filter(q => !q.pc && q.k === 'box').pop(); if (W.c.back || !x || W.c.tried === W.sent.length) return; W.c.tried = W.sent.length; S.swap(W); let r; try { r = S.run(W, `git pull ../${x.n} main`); if (r.ok && RL(W.me, 'main').head === 'プロペラ') { for (const l of ['git switch -c fix', 'e 足=車輪 ランプ=黄', 'git commit -am "車輪にして、ランプを黄色にした"', 'git bundle create ../fix.bundle main..fix', 'give! fix.bundle']) SC.step(W, l); W.c.back = 1; } } finally { S.swap(W); } return W.c.back ? `**みどり製作所**から、直しの入った \`fix.bundle\` が返ってきました` : '!みどり製作所から「**箱が開けません**」と連絡がありました。v1.0.0 の続きから、詰め直します'; },
+  cond: [['増えた分だけを、渡した', W => !!W.c.back && sentBox(W).some(b => b.need.length && b.commits.length === 2)], ['返ってきた直しが、main に入った', W => { const a = L(W, 'main'); return a.foot === '車輪' && a.lamp === '黄' && a.head === 'プロペラ'; }], ['v1.1.0 の札が、その姿に付いた', W => { const a = L(W, 'v1.1.0'); return !!at(W, 'v1.1.0') && a.foot === '車輪'; }]],
+  hint: ['詰める範囲は `v1.0.0..main` です。できた箱を渡します。', '返ってきたら `git fetch ../fix.bundle fix:fix` で、枝として取り出します。', '`git merge fix` のあと、`git tag -a v1.1.0 -m "…"` です。'], ans: ['git bundle create ../update.bundle v1.0.0..main', 'give update.bundle', 'git fetch ../fix.bundle fix:fix', 'git merge fix', 'git tag -a v1.1.0 -m "みどり製作所の直しを入れた"'],
+  why: 'これで、**GitHubが使えない相手とも**、歴史をそろえながら、いっしょに作れます。覚えておくのは「どこまで渡したか」と「**渡す前に、歴史の中も確かめる**」の2つです。'
+});
+
+/* ================= 行きちがいへの声かけ =================
+   ありがちなまちがいで、進めなくなったときだけ出す。[いまの姿, 伝えること, 1なら課題の欄だけ]。上から順に、はじめに当てはまった1つ。
+   BK は「1つ戻してから、やり直す」形。tools/check.mjs が、手本では出ないこと、まちがいでは出ることを確かめる */
+const BK = t => `右上の矢印で戻して、${t}`, gone = (W, f, v) => !(W.me.wt[f] || '').includes(v), joined = W => !W.me.st && par(W, 'main').length === 2, on = (W, f) => W.me.on && st(W).st.some(x => x[1] === f), pmain = W => RL(yours(W), 'main'), boxes = W => S.parcels(W, W.me).filter(x => x.k === 'box').map(x => S.inside(W, x.t));
+const SLIP = {
+  '2-1': [[W => L(W).eye === 'ほし', `目の変更まで、記録に入りました。${BK('`color.txt` だけを乗せます。')}`], [W => on(W, 'face.txt'), `目の変更も、ステージに乗っています。${BK('`color.txt` だけを乗せます。')}`, 1]],
+  '2-2': [[W => cnt(W) === 4 && L(W).body === '赤' && L(W).head === 'ぼうし', `2つとも、1つのコミットに入りました。${BK('1つずつ乗せます。')}`], [W => on(W, 'color.txt') && on(W, 'parts.txt'), `2つとも、ステージに乗っています。${BK('1つずつ乗せます。')}`, 1]],
+  '2-3': [[W => cnt(W) > 2 && L(W).body === '赤', `記録されたのは、**赤い姿**です。ステージには、add した時の姿が乗っています。${BK('もう一度 `git add` します。')}`], [W => cnt(W) > 3, `赤い姿のコミットが、あいだに残っています。${BK('1回のコミットで記録します。')}`]],
+  '3-1': [[W => /ｓ/.test(txt(W, 'HEAD', 'README.md')), `打ちまちがいのある \`README.md\` まで、記録されました。${BK('ほかの2つだけを乗せます。')}`], [W => on(W, 'README.md'), `打ちまちがいのある \`README.md\` も、ステージに乗っています。${BK('ほかの2つだけを乗せます。')}`, 1]],
+  '4-1': [[W => cnt(W) > 4 && L(W).eye !== 'まる', `故障した顔まで、記録されました。${BK('先に `git restore face.txt` をします。')}`], [W => L(W).body === '青' && gone(W, 'color.txt', '赤'), `赤い色まで、元に戻りました。${BK('`face.txt` だけを戻します。')}`], [W => on(W, 'face.txt'), `故障した顔も、ステージに乗っています。${BK('先に `git restore face.txt` をします。')}`, 1]],
+  '4-2': [[W => cnt(W) > 4 && L(W).eye === 'ハート', `目の変更も、いっしょに記録されました。${BK('先に `git restore --staged face.txt` で下ろします。')}`], [W => gone(W, 'face.txt', 'ハート'), `机の書きかけまで、消えました。${BK('`--staged` を付けて下ろします。')}`]],
+  '4-3': [[W => cnt(W) > 5, `コミットが、1つ増えました。${BK('`git commit --amend` を使います。')}`], [W => at(W, 'main') !== old(W, 'main') && L(W).body !== '黄', '直前のコミットに、まだ色が入っていません。`git add color.txt` で乗せて、もう一度 `--amend` します。']],
+  '5-1': [[W => fl(W, 'HEAD')['robot.log'] != null || fl(W, 'HEAD')['memo.tmp'] != null, `ログやメモまで、記録されました。${BK('先に `.gitignore` を作ります。')}`], [W => !('robot.log' in W.me.wt) || !('memo.tmp' in W.me.wt), `消しても、動かすたびに、また出てきます。${BK('`.gitignore` に名前を書きます。')}`]],
+  '5-2': [[W => !('key.txt' in W.me.wt), `手もとの \`key.txt\` まで、消えました。${BK('`git rm --cached` を使います。')}`], [W => cnt(W) > 4 && 'key.txt' in fl(W, 'HEAD'), 'もう記録に入っている `key.txt` には、無視の決まりが効きません。`git rm --cached key.txt` で外して、コミットします。']],
+  '6-1': [[W => at(W, 'main') !== old(W, 'main'), `\`main\` に、記録されました。${BK('先に `git switch -c hat` で、枝を作ります。')}`]],
+  '6-2': [[W => at(W, 'hat') !== old(W, 'hat'), `\`hat\` に、記録されました。${BK('先に `git switch main` で、移ります。')}`]],
+  '6-3': [[W => at(W, 'main') !== old(W, 'main'), `\`main\` に、記録されました。${BK('先に `git switch -c drill` で、枝を作ります。')}`], [W => !at(W, 'drill') && gone(W, 'parts.txt', 'ドリル'), `書きかけのドリルが、消えました。${BK('そのまま、枝を作ります。')}`]],
+  '7-2': [[W => at(W, 'hat') !== old(W, 'hat'), `\`hat\` のほうに、合わさりました。${BK('先に `git switch main` で、移ります。')}`]],
+  '8-1': [[W => joined(W) && L(W, 'main').body !== '黄', `黄色にならないまま、マージが終わりました。${BK('「ファイル」で、黄色を選びます。')}`]],
+  '8-2': [[W => joined(W) && Z.marked(txt(W, 'main', 'README.md')), `印が残ったまま、記録されました。${BK('「ファイル」で、両方を選びます。')}`], [W => joined(W) && !(/車輪/.test(txt(W, 'main', 'README.md')) && /手をふり/.test(txt(W, 'main', 'README.md'))), `片方の行が、なくなりました。${BK('「ファイル」で、両方を選びます。')}`]],
+  '8-3': [[W => Z.isAnc(W.me, old(W, 'red'), at(W, 'main')), `\`red\` が、合わさりました。${BK('`git merge --abort` で、いったんやめます。')}`]],
+  '10-2': [[W => !subj(W.hub, hat(W)).includes('赤にした'), `あきさんのコミットが、GitHubから消えました。${BK('先に `git pull` で合わせます。')}`]],
+  '10-3': [[W => at(W, 'main') === hat(W) && !did(W, /^git (diff|log|show) .*origin\/main/), `中身を見る前に、合わさりました。${BK('`git fetch` で、取り込むだけにします。')}`]],
+  '11-1': [[W => !W.hub.prs.length && HL(W).head === 'ぼうし', `プルリクエストを通さずに、\`main\` へ入りました。${BK('`hat` の枝を送ります。')}`]],
+  '12-3': [[W => pr(W, 2).st === 'merged', `まちがいのあるほうまで、\`main\` に入りました。${BK('けんさんの変更を、もう一度読みます。')}`]],
+  '14-1': [[W => HL(W).head !== 'ぼうし', `ぼうしまで、消えました。${BK('`git revert` で、1つだけ打ち消します。')}`]],
+  '14-2': [[W => cnt(W, 'main') > 4, `打ち消すコミットが、増えました。${BK('`git reset HEAD~1` で、コミットだけを取り消します。')}`], [W => at(W, 'main') === hat(W) && gone(W, 'color.txt', '桃'), `変更まで、消えました。${BK('`--hard` を付けずに打ちます。')}`]],
+  '14-3': [[W => at(W, 'main') === hat(W) && !clean(W), '名札は戻りましたが、変更が机に残っています。捨てるには、`git reset --hard` を使います。']],
+  '15-1': [[W => { const t = W.me.refs[TG + 'v1.0.0']; return !!t && W.me.db[t].t !== 'tag'; }, `メモのない札になりました。${BK('`git tag -a` で作ります。')}`]],
+  '15-2': [[W => !!at(W, 'v1.0.1') && L(W, 'v1.0.1').hand === 'ドリル', `v1.0.1 に、作りかけのドリルが入りました。${BK('`v1.0.0` から枝を作ります。')}`]],
+  '16-2': [[W => cnt(W, 'main') > 5, `作りかけまで、入りました。${BK('`git cherry-pick` で、1つだけもらいます。')}`]],
+  '16-3': [[W => at(W, 'main') === hat(W) && !at(W, 'hat'), `2つのコミットに、名札がなくなりました。${BK('先に `git branch hat` で、名札を付けます。')}`]],
+  '17-1': [[W => !line(W.me, at(W, 'hat')) || !line(W.me, at(W, 'main')), `マージコミットが、できました。${BK('`git rebase main` で、付けかえます。')}`]],
+  '17-2': [[W => !line(W.me, at(W, 'main')), `マージコミットが、できました。${BK('`git pull --rebase` で合わせます。')}`]],
+  '18-1': [[W => !W.me.st && par(W, 'hat')[0] === at(W, 'main') && !/おー/.test(L(W, 'hat').mouth || '') && cnt(W, 'hat') === cnt(W, 'main') + 1, `あとの2つの変更まで、なくなりました。${BK('`drop` ではなく `fixup` を選びます。')}`]],
+  '18-3': [[W => cnt(W, 'main') === 3 && gone(W, 'color.txt', '水色'), `変更まで、消えました。${BK('`--hard` を付けずに打ちます。')}`]],
+  '19-3': [[W => did(W, /^git bisect reset/) && !W.c.hit, `見つかる前に、終わりました。${BK('good か bad を、答え続けます。')}`]],
+  '21-1': [[W => alone(W) && L(W, 'main').body === '赤' && !did(W, /^git worktree add/), `16-1のやり方で、できました。こんどは、書きかけを動かさない方法です。${BK('`git worktree add` を使います。')}`], [W => at(W, 'hat') !== old(W, 'hat'), `\`hat\` に、記録されました。\`main\` を開いているのは、となりのフォルダです。${BK('`cd` で移ります。')}`]],
+  '21-2': [[W => !at(W, 'fix') && L(W, 'main').lamp !== '黄', `合わせる前に、\`fix\` の名札が外れました。${BK('先に `git merge fix` をします。')}`]],
+  '21-3': [[W => !at(W, 'v1.0.1') && at(W, 'main') !== old(W, 'main'), `\`main\` のフォルダで、記録されました。${BK('となりのフォルダで直します。')}`], [W => !!at(W, 'v1.0.1') && L(W, 'v1.0.1').hand === 'ドリル', `v1.0.1 に、作りかけのドリルが入りました。${BK('`v1.0.0` から枝を作ります。')}`]],
+  '22-1': [[W => yours(W).on && !S.rev(yours(W), 'origin/hat') && !S.rev(yours(W), 'hat'), '`hat` の枝が、入っていません。右上の矢印で、箱を作る所まで戻して、`--all` で詰めます。'], [W => !yours(W).on && (W.sent || []).some(x => x.k === 'zip'), `zip には、歴史が入っていません。${BK('`git bundle` で、箱を作ります。')}`]],
+  '22-2': [[W => sentBox(W).some(b => !b.need.length) && !sentBox(W).some(b => b.need.length), `前に渡した分まで、入っています。${BK('`v1.0.0..main` の範囲で詰めます。')}`]],
+  '22-3': [[W => !at(W, 'fix') && L(W, 'main').lamp === '赤', `中身を見る前に、\`main\` へ入りました。${BK('`fix:fix` と書いて、枝として取り出します。')}`], [W => !!at(W, 'fix') && at(W, 'main') === at(W, 'fix'), `自分の「水色にした」が、なくなりました。${BK('`git merge fix` で合わせます。')}`]],
+  '23-1': [[W => RO.look(W.you.wt).hand === 'ドリル', '作りかけのドリルまで、渡しました。`v1.0.0` を指定して、zip を作り直します。'], [W => !RO.look(W.you.wt).body && (W.sent || []).some(x => x.k !== 'zip'), 'お客さんは、Gitを使っていないので、開けません。`git archive` で、ファイルだけをまとめます。']],
+  '23-2': [[W => { const a = pmain(W); return a.body === '桃' || a.hand === 'ドリル'; }, `ほかの変更まで、入りました。${BK('「lamp」のコミットだけを、手紙にします。')}`], [W => (W.sent || []).some(x => x.k === 'mail') && !(W.sent || []).some(x => /lamp/.test(x.n)), `渡したのは、ちがうコミットの手紙です。${BK('「lamp」のコミットを選びます。')}`]],
+  '23-3': [[W => S.parcels(W, W.me).some(x => x.k === 'zip' && S.unzip(x.t).h !== at(W, 'v1.0.0')) && !S.parcels(W, W.me).some(x => x.k === 'zip' && S.unzip(x.t).h === at(W, 'v1.0.0')), 'zip に、v1.0.0 より後の変更が入っています。`v1.0.0` を指定して、作り直します。'], [W => boxes(W).length && boxes(W).every(b => b.need.length), 'みどり製作所には、はじめから全部を渡します。`--all` で、詰め直します。'], [W => S.parcels(W, W.me).filter(x => x.k === 'mail').length > 1, `手紙が、2つ以上できました。${BK('`-1` で、1つだけにします。')}`]],
+  '24-2': [[W => sentBox(W).some(b => b.commits.some(h => has(S.pool(W), h, 'key.txt'))), `**鍵の入った箱**を、渡しました。仕事なら、すぐに鍵を無効にする所です。${BK('先に、歴史から消します。')}`], [W => !L(W, 'main').body, `\`key.txt\` **だけ**が残りました。${BK('`--invert-paths` を付けます。')}`]],
+  '24-3': [[W => !!W.c.back && !sentBox(W).some(b => b.need.length), `前に渡した分まで、入っていました。${BK('`v1.0.0..main` の範囲で詰めます。')}`]]
+};
+/* いま出す声かけ。なければ空 */
+const slip = (m, W) => { for (const [f, t, q] of SLIP[m.id] || []) { try { if (f(W)) return { t, q }; } catch (e) {} } return null; };
 
 /* ================= 進め方 ================= */
 /* 問題を始める。W.c に、この実習の記録を持つ */
@@ -403,13 +543,13 @@ function start(m) { const W = SC.build(m.set); if (m.rule) W.hub.rule = Object.a
 function play(m, W, l) { if (typeof l === 'function') l = l(W); if (!l) return null; const r = SC.step(W, l) || { ok: true, name: 'edit', kind: 'act', out: [], ja: '' }; return after(m, W, l, r); }
 function after(m, W, l, r) {
   const c = W.c; if (r.ok || /^git (merge|rebase|pull|cherry-pick|revert)/.test(l)) { c.h.push(l.replace(/^todo /, '').split(' :: ')[0]); if (r.kind === 'act' && r.name !== 'edit' && r.name !== 'pick') c.n++; } const h = W.me.on && S.head(W.me); if (r.name === 'switch' || r.name === 'checkout' || r.name === 'reset') c.seen = [...(c.seen || []), h]; if (W.me.st && W.me.st.hit) c.hit = W.me.st.hit;
-  const q = /^git cat-file -p (\S+)/.exec(l); if (q && r.ok) { const id = S.rev(W.me, q[1], 1) || (Z.treeOf(W.me, S.rev(W.me, q[1].split(':')[0])) || {})[q[1].split(':')[1]], o = W.me.db[id]; c.cat = [...(c.cat || []), o.t]; if (o.t === 'blob') c.blobs = [...(c.blobs || []), id]; } if (m.auto) { const t = m.auto(W); if (t) r.auto = t; } return r;
+  const q = /^git cat-file -p (\S+)/.exec(l); if (q && r.ok) { const id = S.rev(W.me, q[1], 1) || (Z.treeOf(W.me, S.rev(W.me, q[1].split(':')[0])) || {})[q[1].split(':')[1]], o = W.me.db[id]; c.cat = [...(c.cat || []), o.t]; if (o.t === 'blob') c.blobs = [...(c.blobs || []), id]; } if (m.auto) { const t = m.auto(W); if (t) r.auto = t; } const sl = slip(m, W); if (sl && !sl.q && !(c.told || []).includes(sl.t)) { c.told = [...(c.told || []), sl.t]; if (!r.auto) r.auto = '!' + sl.t; } return r;
 }
 const judge = (m, W) => m.cond.map(([t, f]) => { let ok = false; try { ok = !!f(W); } catch (e) {} return { t, ok }; });
 /* 手本を実際に動かして、手数（見るだけのコマンドは数えない）と、棚に要る広さを調べる */
 const least = m => {
-  if (m.par != null) return m.par; const W = start(m), a = G.GRAPH.memo(), b = G.GRAPH.memo(), d = m.dim = { least: 3, lmin: 1, hmin: 0 }; const size = () => { if (W.me.on) { const q = G.GRAPH.arrange(W.me, a); d.least = Math.max(d.least, q.cols); d.lmin = Math.max(d.lmin, q.lanes); } if (W.hub) { const q = G.GRAPH.arrange(W.hub, b, { hub: 1 }); d.least = Math.max(d.least, q.cols); d.hmin = Math.max(d.hmin, q.lanes, 1); } }; size();
+  if (m.par != null) return m.par; const W = start(m); let a = G.GRAPH.memo(), b = G.GRAPH.memo(), pc = 0; const d = m.dim = { least: 3, lmin: 1, hmin: 0, mute: m.mute || 0 }; const size = () => { if (!!W.pc !== !!pc) { pc = W.pc; [a, b] = [b, a]; } if (W.me.on) { const q = G.GRAPH.arrange(W.me, a); d.least = Math.max(d.least, q.cols); d.lmin = Math.max(d.lmin, q.lanes); } const up = W.you || W.hub; if (up) { const q = G.GRAPH.arrange(up, b, { hub: 1 }); d.least = Math.max(d.least, q.cols); d.hmin = Math.max(d.hmin, q.lanes, 1); } }; size();
   for (const l of m.ans) { try { play(m, W, l); } catch (e) { if (!/→/.test(e.message)) throw e; after(m, W, l, { ok: false, kind: 'act', name: '' }); } size(); } m.par = W.c.n; return m.par;
 };
-G.PUZ = { L: P, by: id => P.find(p => p.id === id), of: n => P.filter(p => p.n === n), start, play, after, judge, least, URL: URL0, look: L };
+G.PUZ = { L: P, by: id => P.find(p => p.id === id), of: n => P.filter(p => p.n === n), start, play, after, judge, least, slip, SLIP, URL: URL0, look: L };
 })(typeof window === 'undefined' ? globalThis : window);
