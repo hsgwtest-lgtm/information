@@ -8,7 +8,12 @@
      'todo git rebase -i HEAD~3 :: pick 1, fixup 2, drop 3'   並びを書きかえて、整える（数字は古いほうから）
      'web pr hat :: 題 :: 説明'  'web merge 1 squash'  'web review 1 ok :: ひとこと'  'web drop hat'
      'web rule pr check'  'web release v1.0.0'              GitHubの画面でする操作
-     'pick HEAD~2'                   「どのコミット？」の答えを選ぶ */
+     'pick HEAD~2'                   「どのコミット？」の答えを選ぶ
+     'cd ../robo-fix'                となりの作業フォルダへ移る
+     'you みどり製作所'               もう1台のPCを用意する（'you お客さん -' は、Gitを使わない人）
+     'give robo.bundle'              ファイルを渡して、相手のPCへ移る（'give! …' は、渡すだけ）
+     'pc'                            動かすPCを、入れかえる
+     '@ git clone robo.bundle'       相手のPCで、1行だけ動かす */
 (function (G) {
 'use strict';
 const S = G.SH, RO = G.ROBO, HB = () => G.HUB;
@@ -21,10 +26,12 @@ function edit(R, s) { const E = edits(s); for (const f in E) { const v = typeof 
 /* 衝突の印を消して、決めた値にする。値を省くと、両方の行を残す */
 function solve(t, set) { const P = G.GIT.parts(t); if (!P) return t; const L = []; for (const p of P) { if (p.k === '=') { L.push(...p.l); continue; } if (set) { const ks = [...new Set([...p.a, ...p.b].map(l => (/^([^:：]+)[:：]/.exec(l) || [])[1]).filter(Boolean))]; L.push(...(ks.length ? ks.flatMap((k, i) => (i ? ['', `${k}: ${set[k] != null ? set[k] : ((p.a.find(l => l.startsWith(k + ':')) || '').split(': ')[1])}`] : [`${k}: ${set[k] != null ? set[k] : ((p.a.find(l => l.startsWith(k + ':')) || '').split(': ')[1])}`])) : p.a)); } else L.push(...p.a, ...p.b.filter(l => !p.a.includes(l))); } return L.join('\n') + '\n'; }
 function step(W, l) {
-  if (typeof l === 'function') return l(W); const m = /^(\S+)\s*(.*)$/s.exec(l), c = m[1], a = m[2]; if (c === 'git' || c === '!git') { const r = S.run(W, l.replace(/^!/, '')); if (!r.ok && c === 'git') throw new Error(`${l} → ${r.out.join(' / ')}`); return r; }
+  if (typeof l === 'function') return l(W); const m = /^(\S+)\s*(.*)$/s.exec(l), c = m[1], a = m[2]; if (c === 'git' || c === '!git' || c === 'cd') { const r = S.run(W, l.replace(/^!/, '')); if (!r.ok && c !== '!git') throw new Error(`${l} → ${r.out.join(' / ')}`); return r; }
   if (c === 'e') return edit(W.me, a); if (c === 'w') { const q = /^(\S+) ?(.*)$/s.exec(a); W.me.wt[q[1]] = nl(q[2]); return; } if (c === 'd') { delete W.me.wt[a]; return; } if (c === 'hub') { W.hub = HB().make(); return; }
   if (c === 'fix') { const q = /^(\S+)\s*(.*)$/.exec(a); W.me.wt[q[1]] = solve(W.me.wt[q[1]], q[2] ? Object.fromEntries(pairs(q[2])) : null); return; }
   if (c === 'todo') { const [cm, t] = a.split(/\s*::\s*/), L = t.split(',').map(x => x.trim().split(' ')), r0 = S.run(S.clone(W), cm); if (r0.need !== 'todo') throw new Error(`${l} → ${r0.out.join(' / ')}`); const r = S.run(W, cm, { todo: L.map(([x, i]) => ({ a: x, h: r0.todo[+i - 1].h })) }); if (!r.ok) throw new Error(`${l} → ${r.out.join(' / ')}`); return r; }
+  if (c === 'you') { const [n, q] = a.split(' '); W.you = S.repo({ nm: n, plain: q === '-' ? 1 : 0, cfg: { 'user.name': n.replace(/製作所|電機|さん$/g, ''), 'user.email': 'dev@example.co.jp' } }); return; } if (c === 'give' || c === 'give!') { const r = S.give(W, a, c === 'give!' || (W.you && W.you.plain) || W.stay); if (!r.ok) throw new Error(`${l} → ${r.ja}`); return r; }
+  if (c === 'pc') { S.swap(W); return { ok: true, name: 'pc', kind: 'act', out: [], ja: W.pc ? `**${S.pcName(W.me)}のPC**へ移りました` : '**自分のPC**へ戻りました' }; } if (c === '@') { S.swap(W); try { return step(W, a); } finally { S.swap(W); } }
   if (c === 'web') return web(W, a); if (c === 'pick') { const h = S.rev(W.me, a); W.c = Object.assign(W.c || {}, { ans: h }); return { ok: true, name: 'pick', kind: 'act', out: [], ja: '' }; }
   if (c === 'aki' || c === 'ken') { const [h, msg] = a.split(/\s*::\s*/), q = /^(\+?)(\S+)\s*(.*)$/.exec(h); if (q[1]) HB().fork(W.hub, q[2]); return HB().commit(W, W.hub, q[2], edits(q[3]), msg, c); } throw new Error('わからない行：' + l);
 }
@@ -39,5 +46,7 @@ START.顔 = [...START.体, F('face.txt'), 'git add .', 'git commit -m "顔をつ
 /* 1つのコミットで、ひととおりそろっている場面 */
 START.ひとつ = ['git init', ...RO.FILES.map(f => F(f)), 'git add .', 'git commit -m "あいさつロボ"'];
 const LINK = ['hub', `git remote add origin ${'https://github.com/robo-team/robo.git'}`, 'git push -u origin main'];
-G.SCENE = { web, put, edits, edit, solve, step, build, START, F, LINK, nl };
+/* 'git clone ~/robo robo-out' をした直後のフォルダにする（渡すための写し） */
+const copied = W => { const R = W.me, h = S.head(R); Object.assign(R, { dir: '~/robo-out', rem: { origin: '~/robo' }, up: { main: 'origin/main' }, hh: 1, log: { HEAD: [{ a: null, b: h, m: 'clone: from ~/robo', t: W.now }] }, orig: null }); R.refs[S.RM + 'origin/main'] = h; };
+G.SCENE = { web, put, edits, edit, solve, step, build, copied, START, F, LINK, nl };
 })(typeof window === 'undefined' ? globalThis : window);
